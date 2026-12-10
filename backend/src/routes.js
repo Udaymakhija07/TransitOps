@@ -193,6 +193,34 @@ router.delete('/vehicles/:id', async (req, res) => {
   }
 });
 
+router.patch('/vehicles/:id/status', async (req, res) => {
+  try {
+    if (req.user.role !== 'manager') {
+      return res.status(403).json({ error: 'Access Denied: Only Fleet Managers can update vehicle status.' });
+    }
+    const id = parseInt(req.params.id);
+    const { status } = req.body;
+    const allowed = ['available', 'in_shop', 'retired'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be available, in_shop, or retired.' });
+    }
+    const existing = await prisma.vehicle.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Vehicle not found.' });
+    }
+    if (existing.status === 'on_trip') {
+      return res.status(400).json({ error: 'Cannot change status while vehicle is currently on an active trip.' });
+    }
+    const updated = await prisma.vehicle.update({
+      where: { id },
+      data: { status }
+    });
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update vehicle status.' });
+  }
+});
+
 // ==================== DRIVERS ====================
 router.get('/drivers/compliance-alerts', async (req, res) => {
   try {
@@ -300,6 +328,49 @@ router.delete('/drivers/:id', async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: 'Failed to delete driver.' });
+  }
+});
+
+router.patch('/drivers/:id', async (req, res) => {
+  try {
+    if (req.user.role !== 'manager' && req.user.role !== 'safety') {
+      return res.status(403).json({ error: 'Access Denied: Only Fleet Managers or Safety Officers can update driver profiles.' });
+    }
+    const id = parseInt(req.params.id);
+    const existing = await prisma.driver.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Driver not found.' });
+    }
+    const { status, licenseExpiryDate, safetyScore } = req.body;
+    const data = {};
+
+    if (status !== undefined) {
+      const allowed = ['available', 'off_duty', 'suspended'];
+      if (!allowed.includes(status)) {
+        return res.status(400).json({ error: 'Invalid driver status.' });
+      }
+      if (existing.status === 'on_trip') {
+        return res.status(400).json({ error: 'Cannot change status while driver is currently on an active trip.' });
+      }
+      data.status = status;
+    }
+
+    if (licenseExpiryDate !== undefined) {
+      data.licenseExpiryDate = new Date(licenseExpiryDate);
+    }
+
+    if (safetyScore !== undefined) {
+      const score = parseFloat(safetyScore);
+      if (isNaN(score) || score < 0 || score > 100) {
+        return res.status(400).json({ error: 'Safety score must be between 0 and 100.' });
+      }
+      data.safetyScore = score;
+    }
+
+    const updated = await prisma.driver.update({ where: { id }, data });
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update driver profile.' });
   }
 });
 

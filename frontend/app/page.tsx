@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { BrandMark } from "./components/BrandMark";
 import { StatusBadge } from "./components/StatusBadge";
+import { CorridorMap } from "./components/CorridorMap";
+import { CommandPalette } from "./components/CommandPalette";
+import { VehicleDrawer, TripDrawer, DriverDrawer } from "./components/DetailDrawers";
 import {
   getApiBaseUrl,
   formatCurrency,
@@ -63,6 +66,12 @@ export default function Home() {
   const [showFuelModal, setShowFuelModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<any>(null);
+
+  // Command Palette & Inspection Drawers (store IDs so live updates reflect immediately)
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [inspectedVehicleId, setInspectedVehicleId] = useState<number | null>(null);
+  const [inspectedTripId, setInspectedTripId] = useState<number | null>(null);
+  const [inspectedDriverId, setInspectedDriverId] = useState<number | null>(null);
 
   // Form States
   const todayISO = new Date().toISOString().split("T")[0];
@@ -217,6 +226,17 @@ export default function Home() {
     setToken(savedToken);
     setCurrentUser(JSON.parse(savedUser));
     fetchData(savedToken);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   const handleSignOut = () => {
@@ -552,6 +572,55 @@ export default function Home() {
       if (!res.ok) throw new Error(data.error || "Failed to delete driver");
 
       showNotification("success", "Driver removed.");
+      fetchData();
+    } catch (err: any) {
+      showNotification("error", err.message);
+    }
+  };
+
+  const handleUpdateVehicleStatus = async (id: number, status: string) => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/vehicles/${id}/status`, {
+        method: "PATCH",
+        headers: getHeaders(),
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update vehicle status");
+      showNotification("success", `Vehicle status updated to ${status.replace("_", " ")}.`);
+      fetchData();
+    } catch (err: any) {
+      showNotification("error", err.message);
+    }
+  };
+
+  const handleRenewDriverLicense = async (id: number) => {
+    try {
+      const twoYears = new Date(Date.now() + 1000 * 60 * 60 * 24 * 730).toISOString();
+      const res = await fetch(`${getApiBaseUrl()}/drivers/${id}`, {
+        method: "PATCH",
+        headers: getHeaders(),
+        body: JSON.stringify({ licenseExpiryDate: twoYears }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to renew license");
+      showNotification("success", "Commercial license renewed for +2 years.");
+      fetchData();
+    } catch (err: any) {
+      showNotification("error", err.message);
+    }
+  };
+
+  const handleUpdateDriverStatus = async (id: number, status: string) => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/drivers/${id}`, {
+        method: "PATCH",
+        headers: getHeaders(),
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update driver status");
+      showNotification("success", `Driver status set to ${status.replace("_", " ")}.`);
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -1148,6 +1217,25 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="hidden md:flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer"
+              style={{
+                background: "var(--bg-elevated)",
+                color: "var(--text-muted)",
+                border: "1px solid var(--border-default)",
+              }}
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <span>Search...</span>
+              <span className="font-mono text-[10px] px-1 py-0.2 rounded" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
+                ⌘K
+              </span>
+            </button>
+
             {lastSynced && (
               <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[11px] mr-1" style={{ color: "var(--text-muted)" }}>
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--status-success)" }} />
@@ -1388,9 +1476,16 @@ export default function Home() {
                 </div>
               )}
 
-              {/* Row 2: Analytical Breakdown */}
+              {/* Row 2: Interactive Corridor Map + Fleet Allocation */}
               {currentUser.role !== "driver" && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7">
+                    <CorridorMap
+                      trips={trips}
+                      onSelectTrip={(t) => setInspectedTripId(t.id)}
+                    />
+                  </div>
+
                   {/* Fleet Availability Breakdown (5 cols) */}
                   <div className="ops-card p-6 lg:col-span-5 flex flex-col justify-between">
                     <div>
@@ -1451,112 +1546,77 @@ export default function Home() {
                       </span>
                     </div>
                   </div>
+                </div>
+              )}
 
-                  {/* Operational Cost & ROI OR Active Corridor Board (7 cols) */}
-                  <div className="ops-card p-6 lg:col-span-7">
-                    {isFinancialRole ? (
-                      <>
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-                          <div>
-                            <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-                              Unit Operating Spend & ROI (Top Vehicles)
-                            </h3>
-                            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                              Fuel, repair orders, and toll expenses against vehicle revenue
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-3 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#1d4ed8" }} />Fuel</span>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#b45309" }} />Maint.</span>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#64748b" }} />Tolls/Other</span>
-                          </div>
-                        </div>
+              {/* Row 3: Financial Unit Spend OR Active Dispatched Corridors */}
+              {currentUser.role !== "driver" && isFinancialRole && (
+                <div className="ops-card p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+                    <div>
+                      <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                        Unit Operating Spend &amp; ROI (Click unit to inspect P&amp;L)
+                      </h3>
+                      <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                        Fuel, repair orders, and toll expenses against vehicle revenue
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#1d4ed8" }} />Fuel</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#b45309" }} />Maint.</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#64748b" }} />Tolls/Other</span>
+                    </div>
+                  </div>
 
-                        <div className="space-y-4">
-                          {[...vehicles]
-                            .sort((a, b) => (b.total_operational_cost || 0) - (a.total_operational_cost || 0))
-                            .slice(0, 5)
-                            .map((v) => {
-                              const fuel = v.total_fuel_cost || 0;
-                              const maint = v.total_maintenance_cost || 0;
-                              const other = v.total_other_cost || 0;
-                              const total = v.total_operational_cost || 0;
-                              const maxOp = Math.max(
-                                ...vehicles.map((x) => x.total_operational_cost || 0),
-                                100
-                              );
-                              return (
-                                <div key={v.id} className="space-y-1.5">
-                                  <div className="flex items-center justify-between text-xs gap-2">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <span className="font-semibold truncate" style={{ color: "var(--text-primary)" }}>
-                                        {v.name}
-                                      </span>
-                                      <span className="plate-chip hidden sm:inline-flex">{v.registrationNumber}</span>
-                                    </div>
-                                    <div className="flex items-center gap-3 shrink-0 font-mono">
-                                      <span
-                                        className="text-[11px] font-semibold"
-                                        style={{ color: (v.roi || 0) >= 0 ? "var(--status-success)" : "var(--status-danger)" }}
-                                      >
-                                        {(v.roi || 0) >= 0 ? "+" : ""}
-                                        {(v.roi || 0).toFixed(1)}% ROI
-                                      </span>
-                                      <span className="font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>
-                                        {formatCurrency(total)}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <div className="w-full h-2.5 rounded overflow-hidden flex" style={{ background: "var(--bg-elevated)" }}>
-                                    <div style={{ width: `${(fuel / maxOp) * 100}%`, background: "#1d4ed8" }} title={`Fuel: ${formatCurrency(fuel)}`} />
-                                    <div style={{ width: `${(maint / maxOp) * 100}%`, background: "#b45309" }} title={`Maintenance: ${formatCurrency(maint)}`} />
-                                    <div style={{ width: `${(other / maxOp) * 100}%`, background: "#64748b" }} title={`Tolls/Other: ${formatCurrency(other)}`} />
-                                  </div>
-                                </div>
-                              );
-                            })}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-center justify-between mb-4">
-                          <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-                            Active Dispatched Corridors
-                          </h3>
-                          <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-                            {trips.filter((t) => t.state === "dispatched").length} EN ROUTE
-                          </span>
-                        </div>
-                        <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
-                          {trips
-                            .filter((t) => t.state === "dispatched")
-                            .slice(0, 4)
-                            .map((t) => (
-                              <div key={t.id} className="py-3 flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-mono text-xs font-bold" style={{ color: "var(--text-primary)" }}>
-                                      {t.name}
-                                    </span>
-                                    <span className="plate-chip">{t.vehicle?.registrationNumber}</span>
-                                  </div>
-                                  <div className="text-xs mt-1 truncate" style={{ color: "var(--text-secondary)" }}>
-                                    {t.source} → {t.destination}
-                                  </div>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <div className="font-mono text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
-                                    {formatNumber(t.cargoWeight)} kg
-                                  </div>
-                                  <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                                    {t.driver?.name}
-                                  </div>
-                                </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                    {[...vehicles]
+                      .sort((a, b) => (b.total_operational_cost || 0) - (a.total_operational_cost || 0))
+                      .slice(0, 6)
+                      .map((v) => {
+                        const fuel = v.total_fuel_cost || 0;
+                        const maint = v.total_maintenance_cost || 0;
+                        const other = v.total_other_cost || 0;
+                        const total = v.total_operational_cost || 0;
+                        const maxOp = Math.max(
+                          ...vehicles.map((x) => x.total_operational_cost || 0),
+                          100
+                        );
+                        return (
+                          <div
+                            key={v.id}
+                            onClick={() => setInspectedVehicleId(v.id)}
+                            className="space-y-1.5 p-2 -m-2 rounded-lg cursor-pointer transition-colors"
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-elevated)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                          >
+                            <div className="flex items-center justify-between text-xs gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-semibold truncate" style={{ color: "var(--text-primary)" }}>
+                                  {v.name}
+                                </span>
+                                <span className="plate-chip hidden sm:inline-flex">{v.registrationNumber}</span>
                               </div>
-                            ))}
-                        </div>
-                      </>
-                    )}
+                              <div className="flex items-center gap-3 shrink-0 font-mono">
+                                <span
+                                  className="text-[11px] font-semibold"
+                                  style={{ color: (v.roi || 0) >= 0 ? "var(--status-success)" : "var(--status-danger)" }}
+                                >
+                                  {(v.roi || 0) >= 0 ? "+" : ""}
+                                  {(v.roi || 0).toFixed(1)}% ROI
+                                </span>
+                                <span className="font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                                  {formatCurrency(total)}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="w-full h-2.5 rounded overflow-hidden flex" style={{ background: "var(--bg-elevated)" }}>
+                              <div style={{ width: `${(fuel / maxOp) * 100}%`, background: "#1d4ed8" }} title={`Fuel: ${formatCurrency(fuel)}`} />
+                              <div style={{ width: `${(maint / maxOp) * 100}%`, background: "#b45309" }} title={`Maintenance: ${formatCurrency(maint)}`} />
+                              <div style={{ width: `${(other / maxOp) * 100}%`, background: "#64748b" }} title={`Tolls/Other: ${formatCurrency(other)}`} />
+                            </div>
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
               )}
@@ -1603,7 +1663,14 @@ export default function Home() {
                         </tr>
                       ) : (
                         kpis.recent_trips.map((trip: any) => (
-                          <tr key={trip.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <tr
+                            key={trip.id}
+                            onClick={() => setInspectedTripId(trip.id)}
+                            className="cursor-pointer transition-colors"
+                            style={{ borderBottom: "1px solid var(--border-subtle)" }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-elevated)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                          >
                             <td className="px-4 py-3.5 font-mono text-xs font-bold whitespace-nowrap" style={{ color: "var(--text-primary)" }}>
                               {trip.name}
                             </td>
@@ -1636,7 +1703,7 @@ export default function Home() {
                               <StatusBadge status={trip.state} />
                             </td>
                             <td className="px-4 py-3.5">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                                 {trip.state === "draft" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
                                   <button
                                     type="button"
@@ -1735,11 +1802,15 @@ export default function Home() {
               {vehicleViewMode === "cards" ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                   {filteredVehicles.map((v) => (
-                    <div key={v.id} className="ops-card p-5 flex flex-col justify-between">
+                    <div
+                      key={v.id}
+                      onClick={() => setInspectedVehicleId(v.id)}
+                      className="ops-card p-5 flex flex-col justify-between cursor-pointer"
+                    >
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-3">
                           <span className="plate-chip">{v.registrationNumber}</span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                             <StatusBadge status={v.status} />
                             {currentUser.role === "manager" && (
                               <button
@@ -1810,7 +1881,14 @@ export default function Home() {
                       </thead>
                       <tbody>
                         {filteredVehicles.map((v) => (
-                          <tr key={v.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <tr
+                            key={v.id}
+                            onClick={() => setInspectedVehicleId(v.id)}
+                            className="cursor-pointer transition-colors"
+                            style={{ borderBottom: "1px solid var(--border-subtle)" }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-elevated)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                          >
                             <td className="px-4 py-3.5"><span className="plate-chip">{v.registrationNumber}</span></td>
                             <td className="px-4 py-3.5 text-xs font-bold">{v.name}</td>
                             <td className="px-4 py-3.5 font-mono text-xs uppercase" style={{ color: "var(--text-muted)" }}>{v.vehicleType}</td>
@@ -1886,7 +1964,14 @@ export default function Home() {
                         const isExpired = daysLeft < 0;
                         const isExpiringSoon = daysLeft >= 0 && daysLeft <= 15;
                         return (
-                          <tr key={d.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <tr
+                            key={d.id}
+                            onClick={() => setInspectedDriverId(d.id)}
+                            className="cursor-pointer transition-colors"
+                            style={{ borderBottom: "1px solid var(--border-subtle)" }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-elevated)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                          >
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-2.5">
                                 <div
@@ -1962,7 +2047,7 @@ export default function Home() {
                             )}
                             <td className="px-4 py-3.5"><StatusBadge status={d.status} /></td>
                             {currentUser.role === "manager" && (
-                              <td className="px-4 py-3.5 text-right">
+                              <td className="px-4 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteDriver(d.id)}
@@ -2044,7 +2129,14 @@ export default function Home() {
                             ? (trip.actualDistance / trip.fuelConsumed).toFixed(2)
                             : null;
                         return (
-                          <tr key={trip.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <tr
+                            key={trip.id}
+                            onClick={() => setInspectedTripId(trip.id)}
+                            className="cursor-pointer transition-colors"
+                            style={{ borderBottom: "1px solid var(--border-subtle)" }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-elevated)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                          >
                             <td className="px-4 py-3.5 font-mono text-xs font-bold whitespace-nowrap">{trip.name}</td>
                             <td className="px-4 py-3.5 text-xs">
                               <div className="font-medium" style={{ color: "var(--text-primary)" }}>{trip.source}</div>
@@ -2066,7 +2158,7 @@ export default function Home() {
                             </td>
                             <td className="px-4 py-3.5"><StatusBadge status={trip.state} /></td>
                             <td className="px-4 py-3.5">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                                 {trip.state === "draft" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
                                   <button
                                     type="button"
@@ -2500,6 +2592,56 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Regional Corridor P&L Breakdown */}
+                  <div className="ops-card p-6">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                          Corridor Profitability &amp; Spend Summary
+                        </h3>
+                        <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                          Aggregated revenue, fuel, maintenance, and margin per operating corridor
+                        </p>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
+                            {["Corridor", "Units", "Revenue", "Fuel", "Maintenance", "Tolls/Other", "Net Margin"].map((h) => (
+                              <th key={h} className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Array.from(new Set(vehicles.map((v) => v.region || "Global"))).map((region) => {
+                            const rVeh = vehicles.filter((v) => (v.region || "Global") === region);
+                            const rev = rVeh.reduce((s, v) => s + (v.revenue || 0), 0);
+                            const fuel = rVeh.reduce((s, v) => s + (v.total_fuel_cost || 0), 0);
+                            const maint = rVeh.reduce((s, v) => s + (v.total_maintenance_cost || 0), 0);
+                            const other = rVeh.reduce((s, v) => s + (v.total_other_cost || 0), 0);
+                            const net = rev - (fuel + maint + other);
+                            return (
+                              <tr key={region} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                                <td className="px-4 py-3 text-xs font-bold">{region}</td>
+                                <td className="px-4 py-3 font-mono text-xs">{rVeh.length}</td>
+                                <td className="px-4 py-3 font-mono text-xs tabular-nums">{formatCurrency(rev)}</td>
+                                <td className="px-4 py-3 font-mono text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>{formatCurrency(fuel)}</td>
+                                <td className="px-4 py-3 font-mono text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>{formatCurrency(maint)}</td>
+                                <td className="px-4 py-3 font-mono text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>{formatCurrency(other)}</td>
+                                <td className="px-4 py-3 font-mono text-xs font-bold tabular-nums" style={{ color: net >= 0 ? "var(--status-success)" : "var(--status-danger)" }}>
+                                  {formatCurrency(net)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -2636,6 +2778,42 @@ export default function Home() {
                 <label style={labelStyle}>Planned Distance (km)</label>
                 <input type="number" required value={tripForm.plannedDistance} onChange={(e) => setTripForm({ ...tripForm, plannedDistance: e.target.value })} placeholder="150" style={inputStyle} />
               </div>
+              {(() => {
+                const selVeh = vehicles.find((v) => String(v.id) === tripForm.vehicleId);
+                const w = parseFloat(tripForm.cargoWeight || "0");
+                if (!selVeh || !w) return null;
+                const pct = (w / selVeh.maxLoadCapacity) * 100;
+                const over = w > selVeh.maxLoadCapacity;
+                return (
+                  <div
+                    className="col-span-2 p-3 rounded-lg space-y-1.5"
+                    style={{
+                      background: over ? "rgba(190, 18, 60, 0.08)" : "var(--bg-elevated)",
+                      border: `1px solid ${over ? "rgba(190, 18, 60, 0.3)" : "var(--border-subtle)"}`,
+                    }}
+                  >
+                    <div className="flex justify-between text-xs">
+                      <span className="font-semibold" style={{ color: over ? "var(--status-danger)" : "var(--text-secondary)" }}>
+                        {over
+                          ? `Exceeds max axle limit by ${formatNumber(w - selVeh.maxLoadCapacity)} kg`
+                          : "Axle Payload Validation"}
+                      </span>
+                      <span className="font-mono font-bold">
+                        {formatNumber(w)} / {formatNumber(selVeh.maxLoadCapacity)} kg ({pct.toFixed(0)}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: "var(--bg-surface)" }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(100, pct)}%`,
+                          background: over ? "var(--status-danger)" : pct > 85 ? "var(--status-warning)" : "var(--status-success)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           ),
         },
@@ -2847,6 +3025,62 @@ export default function Home() {
           </div>
         ) : null
       )}
+
+      {/* Global Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        vehicles={vehicles}
+        drivers={drivers}
+        trips={trips}
+        allowedTabs={[
+          { id: "dashboard", label: "Overview" },
+          { id: "trips", label: "Trips & Dispatch" },
+          { id: "vehicles", label: "Fleet Registry" },
+          { id: "drivers", label: "Drivers & Safety" },
+          { id: "maintenance", label: "Maintenance Shop" },
+          { id: "finance", label: "Finance & Ledger" },
+        ].filter((t) => isTabAllowed(t.id))}
+        onNavigateTab={handleTabChange}
+        onSelectVehicle={(v) => setInspectedVehicleId(v.id)}
+        onSelectTrip={(t) => setInspectedTripId(t.id)}
+        onSelectDriver={(d) => setInspectedDriverId(d.id)}
+      />
+
+      {/* Inspection Slide-Over Drawers */}
+      <VehicleDrawer
+        vehicle={vehicles.find((v) => v.id === inspectedVehicleId) || null}
+        onClose={() => setInspectedVehicleId(null)}
+        trips={trips}
+        maintenanceLogs={maintenanceLogs}
+        fuelLogs={fuelLogs}
+        expenses={expenses}
+        isFinancialRole={isFinancialRole}
+        canChangeStatus={currentUser.role === "manager"}
+        onUpdateStatus={handleUpdateVehicleStatus}
+      />
+
+      <TripDrawer
+        trip={trips.find((t) => t.id === inspectedTripId) || null}
+        onClose={() => setInspectedTripId(null)}
+        canOperate={currentUser.role !== "safety" && currentUser.role !== "analyst"}
+        onDispatch={handleDispatchTrip}
+        onComplete={(trip) => {
+          setSelectedTrip(trip);
+          setCompletionForm({ actualDistance: String(trip.plannedDistance || ""), fuelConsumed: "" });
+          setShowCompleteModal(true);
+        }}
+        onCancel={handleCancelTrip}
+      />
+
+      <DriverDrawer
+        driver={drivers.find((d) => d.id === inspectedDriverId) || null}
+        onClose={() => setInspectedDriverId(null)}
+        trips={trips}
+        canManage={currentUser.role === "manager" || currentUser.role === "safety"}
+        onRenewLicense={handleRenewDriverLicense}
+        onUpdateStatus={handleUpdateDriverStatus}
+      />
     </div>
   );
 }
