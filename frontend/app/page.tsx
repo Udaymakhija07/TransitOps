@@ -1,21 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { BrandMark } from "./components/BrandMark";
+import { StatusBadge } from "./components/StatusBadge";
+import {
+  getApiBaseUrl,
+  formatCurrency,
+  formatNumber,
+  daysUntil,
+  getInitials,
+} from "./lib/api";
 
 export default function Home() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [token, setToken] = useState("");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState("dashboard");
   const [loading, setLoading] = useState(true);
+  const [lastSynced, setLastSynced] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
   // API Data States
-  const [kpis, setKpis] = useState({
+  const [kpis, setKpis] = useState<any>({
     active_vehicles: 0,
     available_vehicles: 0,
     in_maintenance: 0,
@@ -23,33 +34,38 @@ export default function Home() {
     pending_trips: 0,
     drivers_on_duty: 0,
     fleet_utilization: 0,
-    recent_trips: []
+    recent_trips: [],
   });
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
+  const [maintenanceLogs, setMaintenanceLogs] = useState<any[]>([]);
   const [complianceAlerts, setComplianceAlerts] = useState<any[]>([]);
   const [fuelLogs, setFuelLogs] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
-  const [showFuelModal, setShowFuelModal] = useState(false);
-  const [showExpenseModal, setShowExpenseModal] = useState(false);
+
+  // Sub-tabs & View states
   const [financeSubTab, setFinanceSubTab] = useState("fuel"); // "fuel" | "expenses" | "analytics"
-  const [fuelForm, setFuelForm] = useState({ vehicleId: "", tripId: "", liters: "", cost: "", date: new Date().toISOString().split('T')[0] });
-  const [expenseForm, setExpenseForm] = useState({ vehicleId: "", expenseType: "toll", amount: "", date: new Date().toISOString().split('T')[0] });
+  const [vehicleViewMode, setVehicleViewMode] = useState<"cards" | "table">("cards");
 
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [financeVehicleFilter, setFinanceVehicleFilter] = useState("all");
 
   // Modals States
   const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [showDriverModal, setShowDriverModal] = useState(false);
   const [showTripModal, setShowTripModal] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [showMaintenanceModal, setShowMaintenanceModal] = useState(false);
+  const [showFuelModal, setShowFuelModal] = useState(false);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<any>(null);
 
-  // Forms States
+  // Form States
+  const todayISO = new Date().toISOString().split("T")[0];
   const [vehicleForm, setVehicleForm] = useState({
     name: "",
     registrationNumber: "",
@@ -59,7 +75,7 @@ export default function Home() {
     acquisitionCost: "0",
     status: "available",
     region: "",
-    revenue: "0"
+    revenue: "0",
   });
   const [driverForm, setDriverForm] = useState({
     name: "",
@@ -68,7 +84,7 @@ export default function Home() {
     licenseExpiryDate: "",
     contactNumber: "",
     safetyScore: "100",
-    status: "available"
+    status: "available",
   });
   const [tripForm, setTripForm] = useState({
     source: "",
@@ -76,17 +92,33 @@ export default function Home() {
     vehicleId: "",
     driverId: "",
     cargoWeight: "",
-    plannedDistance: ""
+    plannedDistance: "",
   });
   const [completionForm, setCompletionForm] = useState({
     actualDistance: "",
-    fuelConsumed: ""
+    fuelConsumed: "",
   });
-
-  const BACKEND_URL = typeof window !== "undefined" &&
-    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
-      ? "http://localhost:5005/api"
-      : "https://transitops-backend-5f1v.onrender.com/api";
+  const [maintenanceForm, setMaintenanceForm] = useState({
+    vehicleId: "",
+    maintenanceType: "",
+    cost: "",
+    date: todayISO,
+    status: "active",
+    notes: "",
+  });
+  const [fuelForm, setFuelForm] = useState({
+    vehicleId: "",
+    tripId: "",
+    liters: "",
+    cost: "",
+    date: todayISO,
+  });
+  const [expenseForm, setExpenseForm] = useState({
+    vehicleId: "",
+    expenseType: "toll",
+    amount: "",
+    date: todayISO,
+  });
 
   const showNotification = (type: "success" | "error", message: string) => {
     if (type === "success") {
@@ -94,7 +126,7 @@ export default function Home() {
       setTimeout(() => setSuccessMsg(""), 4000);
     } else {
       setErrorMsg(message);
-      setTimeout(() => setErrorMsg(""), 4000);
+      setTimeout(() => setErrorMsg(""), 5000);
     }
   };
 
@@ -102,7 +134,7 @@ export default function Home() {
     const activeToken = jwtToken || token;
     return {
       "Content-Type": "application/json",
-      "Authorization": `Bearer ${activeToken}`
+      Authorization: `Bearer ${activeToken}`,
     };
   };
 
@@ -111,47 +143,63 @@ export default function Home() {
     const activeToken = jwtToken || token;
     if (!activeToken) return;
 
+    const apiBase = getApiBaseUrl();
+
     try {
       const headers = getHeaders(activeToken);
 
-      const kpisRes = await fetch(`${BACKEND_URL}/dashboard/kpis`, { headers });
+      const kpisRes = await fetch(`${apiBase}/dashboard/kpis`, { headers });
+      if (kpisRes.status === 401 || kpisRes.status === 403) {
+        localStorage.removeItem("transitops_token");
+        localStorage.removeItem("transitops_user");
+        router.push("/login");
+        return;
+      }
       if (kpisRes.ok) setKpis(await kpisRes.json());
 
-      // Fetch Vehicles
-      const vehRes = await fetch(`${BACKEND_URL}/vehicles`, { headers });
+      const [vehRes, drvRes, tripRes, alertsRes, maintRes] = await Promise.all([
+        fetch(`${apiBase}/vehicles`, { headers }),
+        fetch(`${apiBase}/drivers`, { headers }),
+        fetch(`${apiBase}/trips`, { headers }),
+        fetch(`${apiBase}/drivers/compliance-alerts`, { headers }),
+        fetch(`${apiBase}/maintenance`, { headers }),
+      ]);
+
       if (vehRes.ok) {
         const list = await vehRes.json();
         setVehicles(list);
         if (list.length > 0) {
-          setFuelForm(f => ({ ...f, vehicleId: list[0].id.toString() }));
-          setExpenseForm(e => ({ ...e, vehicleId: list[0].id.toString() }));
+          const firstId = list[0].id.toString();
+          setFuelForm((f) => ({ ...f, vehicleId: f.vehicleId || firstId }));
+          setExpenseForm((e) => ({ ...e, vehicleId: e.vehicleId || firstId }));
+          setMaintenanceForm((m) => ({ ...m, vehicleId: m.vehicleId || firstId }));
         }
       }
-
-      const drvRes = await fetch(`${BACKEND_URL}/drivers`, { headers });
       if (drvRes.ok) setDrivers(await drvRes.json());
-
-      const tripRes = await fetch(`${BACKEND_URL}/trips`, { headers });
       if (tripRes.ok) setTrips(await tripRes.json());
-
-      // Fetch Compliance Alerts
-      const alertsRes = await fetch(`${BACKEND_URL}/drivers/compliance-alerts`, { headers });
       if (alertsRes.ok) setComplianceAlerts(await alertsRes.json());
+      if (maintRes.ok) setMaintenanceLogs(await maintRes.json());
 
-      // Fetch Fuel Logs and Expenses (Manager & Analyst only)
       const userStr = localStorage.getItem("transitops_user");
       const userObj = userStr ? JSON.parse(userStr) : null;
-      if (userObj?.role === 'manager' || userObj?.role === 'analyst') {
-        const fuelRes = await fetch(`${BACKEND_URL}/fuel-logs`, { headers });
+      if (userObj?.role === "manager" || userObj?.role === "analyst") {
+        const [fuelRes, expRes] = await Promise.all([
+          fetch(`${apiBase}/fuel-logs`, { headers }),
+          fetch(`${apiBase}/expenses`, { headers }),
+        ]);
         if (fuelRes.ok) setFuelLogs(await fuelRes.json());
-
-        const expRes = await fetch(`${BACKEND_URL}/expenses`, { headers });
         if (expRes.ok) setExpenses(await expRes.json());
       }
 
+      setLastSynced(
+        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      );
     } catch (err) {
       console.error(err);
-      showNotification("error", "Could not connect to backend server. Make sure the API server is running on port 5005.");
+      showNotification(
+        "error",
+        "Unable to reach dispatch API server. Please retry sync."
+      );
     } finally {
       setLoading(false);
     }
@@ -180,25 +228,35 @@ export default function Home() {
   // CSV Export Utility
   const handleExportCSV = (data: any[], filename: string) => {
     if (data.length === 0) {
-      showNotification("error", "No data available to export.");
+      showNotification("error", "No records available to export.");
       return;
     }
 
-    const cleanData = data.map(({ trips, maintenanceLogs, fuelLogs, expenses, vehicle, driver, ...rest }) => ({
-      ...rest,
-      vehicleName: vehicle ? vehicle.name : undefined,
-      driverName: driver ? driver.name : undefined
-    }));
-
-    const headers = Object.keys(cleanData[0]).join(",");
-    const rows = cleanData.map(row =>
-      Object.values(row).map(value => {
-        const str = value === null || value === undefined ? "" : String(value).replace(/"/g, '""');
-        return str.includes(",") || str.includes("\n") ? `"${str}"` : str;
-      }).join(",")
+    const cleanData = data.map(
+      ({ trips: _t, maintenanceLogs: _m, fuelLogs: _f, expenses: _e, vehicle, driver, trip, ...rest }) => ({
+        ...rest,
+        vehicleName: vehicle ? vehicle.name : undefined,
+        registrationNumber: vehicle ? vehicle.registrationNumber : undefined,
+        driverName: driver ? driver.name : undefined,
+        tripReference: trip ? trip.name : undefined,
+      })
     );
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
+    const headers = Object.keys(cleanData[0]).join(",");
+    const rows = cleanData.map((row) =>
+      Object.values(row)
+        .map((value) => {
+          const str =
+            value === null || value === undefined
+              ? ""
+              : String(value).replace(/"/g, '""');
+          return str.includes(",") || str.includes("\n") ? `"${str}"` : str;
+        })
+        .join(",")
+    );
+
+    const csvContent =
+      "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -206,9 +264,10 @@ export default function Home() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showNotification("success", `CSV Exported as ${filename}`);
+    showNotification("success", `Exported ${filename}`);
   };
 
+  // CRUD Actions
   const handleCreateFuelLog = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -217,25 +276,24 @@ export default function Home() {
         liters: parseFloat(fuelForm.liters),
         cost: parseFloat(fuelForm.cost),
         date: fuelForm.date,
-        tripId: fuelForm.tripId ? parseInt(fuelForm.tripId) : null
+        tripId: fuelForm.tripId ? parseInt(fuelForm.tripId) : null,
       };
-
-      const res = await fetch(`${BACKEND_URL}/fuel-logs`, {
+      const res = await fetch(`${getApiBaseUrl()}/fuel-logs`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create fuel log");
+      if (!res.ok) throw new Error(data.error || "Failed to log fuel");
 
-      showNotification("success", "Fuel log added successfully!");
+      showNotification("success", "Fuel entry recorded.");
       setShowFuelModal(false);
       setFuelForm({
         vehicleId: vehicles[0]?.id?.toString() || "",
         tripId: "",
         liters: "",
         cost: "",
-        date: new Date().toISOString().split('T')[0]
+        date: todayISO,
       });
       fetchData();
     } catch (err: any) {
@@ -250,24 +308,23 @@ export default function Home() {
         vehicleId: parseInt(expenseForm.vehicleId),
         expenseType: expenseForm.expenseType,
         amount: parseFloat(expenseForm.amount),
-        date: expenseForm.date
+        date: expenseForm.date,
       };
-
-      const res = await fetch(`${BACKEND_URL}/expenses`, {
+      const res = await fetch(`${getApiBaseUrl()}/expenses`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create expense");
+      if (!res.ok) throw new Error(data.error || "Failed to record expense");
 
-      showNotification("success", "Expense log added successfully!");
+      showNotification("success", "Expense entry recorded.");
       setShowExpenseModal(false);
       setExpenseForm({
         vehicleId: vehicles[0]?.id?.toString() || "",
         expenseType: "toll",
         amount: "",
-        date: new Date().toISOString().split('T')[0]
+        date: todayISO,
       });
       fetchData();
     } catch (err: any) {
@@ -275,24 +332,81 @@ export default function Home() {
     }
   };
 
-  // Form Submissions
+  const handleCreateMaintenance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        vehicleId: parseInt(maintenanceForm.vehicleId),
+        maintenanceType: maintenanceForm.maintenanceType,
+        cost: parseFloat(maintenanceForm.cost || "0"),
+        date: maintenanceForm.date,
+        status: maintenanceForm.status,
+        notes: maintenanceForm.notes,
+      };
+      const res = await fetch(`${getApiBaseUrl()}/maintenance`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to log maintenance");
+
+      showNotification("success", "Maintenance work order logged.");
+      setShowMaintenanceModal(false);
+      setMaintenanceForm({
+        vehicleId: vehicles[0]?.id?.toString() || "",
+        maintenanceType: "",
+        cost: "",
+        date: todayISO,
+        status: "active",
+        notes: "",
+      });
+      fetchData();
+    } catch (err: any) {
+      showNotification("error", err.message);
+    }
+  };
+
+  const handleCloseMaintenance = async (id: number) => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/maintenance/${id}`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({ status: "closed" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to close work order");
+
+      showNotification("success", "Work order closed. Vehicle released to Available.");
+      fetchData();
+    } catch (err: any) {
+      showNotification("error", err.message);
+    }
+  };
+
   const handleCreateVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${BACKEND_URL}/vehicles`, {
+      const res = await fetch(`${getApiBaseUrl()}/vehicles`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(vehicleForm)
+        body: JSON.stringify(vehicleForm),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create vehicle");
+      if (!res.ok) throw new Error(data.error || "Failed to register vehicle");
 
-      showNotification("success", "Vehicle registered successfully!");
+      showNotification("success", "Vehicle added to fleet registry.");
       setShowVehicleModal(false);
       setVehicleForm({
-        name: "", registrationNumber: "", vehicleType: "van",
-        maxLoadCapacity: "", odometer: "0", acquisitionCost: "0",
-        status: "available", region: "", revenue: "0"
+        name: "",
+        registrationNumber: "",
+        vehicleType: "van",
+        maxLoadCapacity: "",
+        odometer: "0",
+        acquisitionCost: "0",
+        status: "available",
+        region: "",
+        revenue: "0",
       });
       fetchData();
     } catch (err: any) {
@@ -303,19 +417,24 @@ export default function Home() {
   const handleCreateDriver = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${BACKEND_URL}/drivers`, {
+      const res = await fetch(`${getApiBaseUrl()}/drivers`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(driverForm)
+        body: JSON.stringify(driverForm),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to register driver");
+      if (!res.ok) throw new Error(data.error || "Failed to add driver");
 
-      showNotification("success", "Driver registered successfully!");
+      showNotification("success", "Driver profile registered.");
       setShowDriverModal(false);
       setDriverForm({
-        name: "", licenseNumber: "", licenseCategory: "",
-        licenseExpiryDate: "", contactNumber: "", safetyScore: "100", status: "available"
+        name: "",
+        licenseNumber: "",
+        licenseCategory: "",
+        licenseExpiryDate: "",
+        contactNumber: "",
+        safetyScore: "100",
+        status: "available",
       });
       fetchData();
     } catch (err: any) {
@@ -326,17 +445,24 @@ export default function Home() {
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${BACKEND_URL}/trips`, {
+      const res = await fetch(`${getApiBaseUrl()}/trips`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(tripForm)
+        body: JSON.stringify(tripForm),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to schedule trip");
+      if (!res.ok) throw new Error(data.error || "Failed to plan trip");
 
-      showNotification("success", "Trip planned successfully!");
+      showNotification("success", "Trip draft scheduled.");
       setShowTripModal(false);
-      setTripForm({ source: "", destination: "", vehicleId: "", driverId: "", cargoWeight: "", plannedDistance: "" });
+      setTripForm({
+        source: "",
+        destination: "",
+        vehicleId: "",
+        driverId: "",
+        cargoWeight: "",
+        plannedDistance: "",
+      });
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -345,14 +471,14 @@ export default function Home() {
 
   const handleDispatchTrip = async (tripId: number) => {
     try {
-      const res = await fetch(`${BACKEND_URL}/trips/${tripId}/dispatch`, {
+      const res = await fetch(`${getApiBaseUrl()}/trips/${tripId}/dispatch`, {
         method: "POST",
-        headers: getHeaders()
+        headers: getHeaders(),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to dispatch trip");
 
-      showNotification("success", "Trip successfully Dispatched!");
+      showNotification("success", "Trip dispatched onto route.");
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -363,15 +489,15 @@ export default function Home() {
     e.preventDefault();
     if (!selectedTrip) return;
     try {
-      const res = await fetch(`${BACKEND_URL}/trips/${selectedTrip.id}/complete`, {
+      const res = await fetch(`${getApiBaseUrl()}/trips/${selectedTrip.id}/complete`, {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify(completionForm)
+        body: JSON.stringify(completionForm),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to complete trip");
 
-      showNotification("success", "Trip marked as Completed! Fuel log generated.");
+      showNotification("success", "Trip completed and fuel log recorded.");
       setShowCompleteModal(false);
       setCompletionForm({ actualDistance: "", fuelConsumed: "" });
       setSelectedTrip(null);
@@ -382,16 +508,16 @@ export default function Home() {
   };
 
   const handleCancelTrip = async (tripId: number) => {
-    if (!confirm("Are you sure you want to cancel this trip?")) return;
+    if (!confirm("Cancel this trip order?")) return;
     try {
-      const res = await fetch(`${BACKEND_URL}/trips/${tripId}/cancel`, {
+      const res = await fetch(`${getApiBaseUrl()}/trips/${tripId}/cancel`, {
         method: "POST",
-        headers: getHeaders()
+        headers: getHeaders(),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to cancel trip");
 
-      showNotification("success", "Trip successfully cancelled.");
+      showNotification("success", "Trip cancelled.");
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -399,16 +525,16 @@ export default function Home() {
   };
 
   const handleDeleteVehicle = async (id: number) => {
-    if (!confirm("Delete this vehicle registry?")) return;
+    if (!confirm("Remove this vehicle from the registry?")) return;
     try {
-      const res = await fetch(`${BACKEND_URL}/vehicles/${id}`, {
+      const res = await fetch(`${getApiBaseUrl()}/vehicles/${id}`, {
         method: "DELETE",
-        headers: getHeaders()
+        headers: getHeaders(),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to delete");
+      if (!res.ok) throw new Error(data.error || "Failed to remove vehicle");
 
-      showNotification("success", "Vehicle registry removed.");
+      showNotification("success", "Vehicle removed.");
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -418,14 +544,14 @@ export default function Home() {
   const handleDeleteDriver = async (id: number) => {
     if (!confirm("Delete this driver profile?")) return;
     try {
-      const res = await fetch(`${BACKEND_URL}/drivers/${id}`, {
+      const res = await fetch(`${getApiBaseUrl()}/drivers/${id}`, {
         method: "DELETE",
-        headers: getHeaders()
+        headers: getHeaders(),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to delete");
+      if (!res.ok) throw new Error(data.error || "Failed to delete driver");
 
-      showNotification("success", "Driver profile removed.");
+      showNotification("success", "Driver removed.");
       fetchData();
     } catch (err: any) {
       showNotification("error", err.message);
@@ -437,39 +563,103 @@ export default function Home() {
     setSearchQuery("");
     setStatusFilter("all");
     setTypeFilter("all");
+    setFinanceVehicleFilter("all");
+    setMobileNavOpen(false);
   };
 
-  const getFilteredVehicles = () => {
-    return vehicles.filter((v: any) => {
-      const matchesSearch = v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            v.registrationNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            (v.region && v.region.toLowerCase().includes(searchQuery.toLowerCase()));
+  // Computed Aggregates
+  const totalVehiclesCount = vehicles.length;
+  const availableCount = vehicles.filter((v) => v.status === "available").length;
+  const onTripCount = vehicles.filter((v) => v.status === "on_trip").length;
+  const inShopCount = vehicles.filter((v) => v.status === "in_shop").length;
+  const retiredCount = vehicles.filter((v) => v.status === "retired").length;
+  const totalCapacityKg = vehicles
+    .filter((v) => v.status !== "retired")
+    .reduce((sum, v) => sum + (v.maxLoadCapacity || 0), 0);
+
+  const openMaintOrders = maintenanceLogs.filter((m) => m.status === "active");
+  const openMaintCost = openMaintOrders.reduce((s, m) => s + (m.cost || 0), 0);
+
+  const avgFleetEfficiency = useMemo(() => {
+    const completed = trips.filter(
+      (t) => t.state === "completed" && t.actualDistance > 0 && t.fuelConsumed > 0
+    );
+    if (completed.length === 0) return null;
+    const dist = completed.reduce((s, t) => s + t.actualDistance, 0);
+    const fuel = completed.reduce((s, t) => s + t.fuelConsumed, 0);
+    return fuel > 0 ? dist / fuel : null;
+  }, [trips]);
+
+  const filteredVehicles = useMemo(() => {
+    return vehicles.filter((v) => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        v.name.toLowerCase().includes(q) ||
+        v.registrationNumber.toLowerCase().includes(q) ||
+        (v.region && v.region.toLowerCase().includes(q));
       const matchesStatus = statusFilter === "all" || v.status === statusFilter;
       const matchesType = typeFilter === "all" || v.vehicleType === typeFilter;
       return matchesSearch && matchesStatus && matchesType;
     });
-  };
+  }, [vehicles, searchQuery, statusFilter, typeFilter]);
 
-  const getFilteredDrivers = () => {
-    return drivers.filter((d: any) => {
-      const matchesSearch = d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            d.licenseNumber.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredDrivers = useMemo(() => {
+    return drivers.filter((d) => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        d.name.toLowerCase().includes(q) ||
+        d.licenseNumber.toLowerCase().includes(q);
+      if (statusFilter === "expiring") {
+        const rem = daysUntil(d.licenseExpiryDate);
+        return matchesSearch && rem <= 15 && rem >= 0;
+      }
       const matchesStatus = statusFilter === "all" || d.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  };
+  }, [drivers, searchQuery, statusFilter]);
 
-  const getFilteredTrips = () => {
-    return trips.filter((t: any) => {
-      const matchesSearch = t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            t.source.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            t.destination.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            (t.vehicle?.name && t.vehicle.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                            (t.driver?.name && t.driver.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredTrips = useMemo(() => {
+    return trips.filter((t) => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        t.name.toLowerCase().includes(q) ||
+        t.source.toLowerCase().includes(q) ||
+        t.destination.toLowerCase().includes(q) ||
+        (t.vehicle?.name && t.vehicle.name.toLowerCase().includes(q)) ||
+        (t.driver?.name && t.driver.name.toLowerCase().includes(q));
       const matchesStatus = statusFilter === "all" || t.state === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  };
+  }, [trips, searchQuery, statusFilter]);
+
+  const filteredMaintenance = useMemo(() => {
+    return maintenanceLogs.filter((m) => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        m.maintenanceType.toLowerCase().includes(q) ||
+        (m.vehicle?.name && m.vehicle.name.toLowerCase().includes(q)) ||
+        (m.vehicle?.registrationNumber &&
+          m.vehicle.registrationNumber.toLowerCase().includes(q));
+      const matchesStatus = statusFilter === "all" || m.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [maintenanceLogs, searchQuery, statusFilter]);
+
+  const filteredFuelLogs = useMemo(() => {
+    return fuelLogs.filter(
+      (l) =>
+        financeVehicleFilter === "all" ||
+        String(l.vehicleId) === financeVehicleFilter
+    );
+  }, [fuelLogs, financeVehicleFilter]);
+
+  const filteredExpenses = useMemo(() => {
+    return expenses.filter(
+      (e) =>
+        financeVehicleFilter === "all" ||
+        String(e.vehicleId) === financeVehicleFilter
+    );
+  }, [expenses, financeVehicleFilter]);
 
   if (!currentUser) {
     return (
@@ -477,44 +667,177 @@ export default function Home() {
         className="min-h-screen flex items-center justify-center text-sm font-medium"
         style={{ background: "var(--bg-base)", color: "var(--text-muted)" }}
       >
-        <div className="flex items-center gap-3">
-          <svg className="w-5 h-5 animate-spin" style={{ color: "#2563eb" }} fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+        <div className="flex items-center gap-2.5">
+          <svg
+            className="w-4 h-4 animate-spin"
+            style={{ color: "var(--accent)" }}
+            fill="none"
+            viewBox="0 0 24 24"
+          >
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
-          Loading Session...
+          Loading dispatch console...
         </div>
       </div>
     );
   }
 
+  const isFinancialRole =
+    currentUser.role === "manager" || currentUser.role === "analyst";
+
   const isTabAllowed = (tab: string) => {
-    if (currentUser.role === 'driver' || currentUser.role === 'dispatcher') {
-      return tab === 'dashboard' || tab === 'trips';
+    if (currentUser.role === "driver") {
+      return tab === "dashboard" || tab === "trips";
     }
-    if (tab === 'finance') {
-      return currentUser.role === 'manager' || currentUser.role === 'analyst';
+    if (currentUser.role === "dispatcher") {
+      return (
+        tab === "dashboard" ||
+        tab === "trips" ||
+        tab === "vehicles" ||
+        tab === "drivers"
+      );
+    }
+    if (currentUser.role === "safety") {
+      return (
+        tab === "dashboard" ||
+        tab === "drivers" ||
+        tab === "vehicles" ||
+        tab === "maintenance"
+      );
+    }
+    if (tab === "finance") {
+      return isFinancialRole;
     }
     return true;
   };
 
-  const totalVehiclesCount = vehicles.length;
-  const availableCount = vehicles.filter((v: any) => v.status === "available").length;
-  const onTripCount = vehicles.filter((v: any) => v.status === "on_trip").length;
-  const inShopCount = vehicles.filter((v: any) => v.status === "in_shop").length;
-  const retiredCount = vehicles.filter((v: any) => v.status === "retired").length;
+  const navSections = [
+    {
+      title: "Operations",
+      items: [
+        {
+          id: "dashboard",
+          label: "Overview",
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
+            />
+          ),
+        },
+        {
+          id: "trips",
+          label: "Trips & Dispatch",
+          count: trips.filter((t) => t.state === "dispatched").length || undefined,
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"
+            />
+          ),
+        },
+        {
+          id: "vehicles",
+          label: "Fleet Registry",
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M3 7h11v9H3zM14 10h4l3 3v3h-7v-6zM7.5 18a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM17.5 18a1.5 1.5 0 100-3 1.5 1.5 0 000 3z"
+            />
+          ),
+        },
+      ],
+    },
+    {
+      title: "Compliance & Cost",
+      items: [
+        {
+          id: "drivers",
+          label: "Drivers & Safety",
+          count: complianceAlerts.length || undefined,
+          alertBadge: complianceAlerts.length > 0,
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
+            />
+          ),
+        },
+        {
+          id: "maintenance",
+          label: "Maintenance Shop",
+          count: openMaintOrders.length || undefined,
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+            />
+          ),
+        },
+        {
+          id: "finance",
+          label: "Finance & Ledger",
+          icon: (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.8"
+              d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z"
+            />
+          ),
+        },
+      ],
+    },
+  ];
 
-  // Shared styles
+  const pageMeta: Record<string, { title: string; subtitle: string }> = {
+    dashboard: {
+      title: "Operations Overview",
+      subtitle: "Live corridor activity, vehicle utilization, and dispatch queue",
+    },
+    vehicles: {
+      title: "Fleet Registry",
+      subtitle: `${totalVehiclesCount} commercial units across 4 operating corridors`,
+    },
+    drivers: {
+      title: "Drivers & Compliance",
+      subtitle: "Commercial license tracking, safety telemetry, and duty availability",
+    },
+    trips: {
+      title: "Trips & Dispatch Board",
+      subtitle: "Route scheduling, cargo capacity checks, and mileage completion",
+    },
+    maintenance: {
+      title: "Maintenance Shop",
+      subtitle: "Active repair work orders and preventive service ledger",
+    },
+    finance: {
+      title: "Finance & Cost Ledger",
+      subtitle: "Fuel receipts, toll/insurance expenses, and vehicle unit economics",
+    },
+  };
+
   const inputStyle: React.CSSProperties = {
     width: "100%",
     background: "var(--bg-base)",
     border: "1px solid var(--border-default)",
-    borderRadius: "8px",
-    padding: "9px 14px",
+    borderRadius: "7px",
+    padding: "8px 12px",
     color: "var(--text-primary)",
     fontSize: "13px",
     outline: "none",
-    marginTop: "6px",
+    marginTop: "5px",
   };
 
   const labelStyle: React.CSSProperties = {
@@ -522,688 +845,829 @@ export default function Home() {
     fontSize: "11px",
     fontWeight: 600,
     textTransform: "uppercase",
-    letterSpacing: "0.08em",
+    letterSpacing: "0.05em",
     color: "var(--text-muted)",
   };
 
-  const navItems = [
-    {
-      id: "dashboard",
-      label: "Dashboard",
-      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v4a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v4a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v4a2 2 0 01-2 2H6a2 2 0 01-2-2v-4zM14 16a2 2 0 012-2h2a2 2 0 012 2v4a2 2 0 01-2 2h-2a2 2 0 01-2-2v-4z"/>,
-    },
-    {
-      id: "vehicles",
-      label: "Fleet Vehicles",
-      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 16v3c0 1-1 2-2 2H7c-1 0-2-1-2-2v-3m14 0V9a2 2 0 00-2-2h-2M5 16V9a2 2 0 012-2h2m10 9a2 2 0 01-2 2H7a2 2 0 01-2-2m14-5V7a2 2 0 00-2-2h-2M5 9V7a2 2 0 012-2h2m0 0V2h6v3M9 7h6"/>,
-    },
-    {
-      id: "drivers",
-      label: "Drivers Directory",
-      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>,
-    },
-    {
-      id: "trips",
-      label: "Trip Planner",
-      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/>,
-    },
-    {
-      id: "finance",
-      label: "Finance & Reports",
-      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>,
-    },
-  ];
+  const renderSidebarContent = () => (
+    <>
+      <div>
+        {/* Brand Header */}
+        <div
+          className="px-5 py-4 flex items-center justify-between"
+          style={{ borderBottom: "1px solid var(--border-sidebar)" }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandMark size={30} />
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-tight text-white truncate">
+                TransitOps
+              </div>
+              <div className="font-mono text-[10px] tracking-wider" style={{ color: "var(--text-sidebar)" }}>
+                DISPATCH CONSOLE
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="lg:hidden p-1 text-zinc-400 hover:text-white"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
 
-  const getStatusBadge = (status: string, type: "vehicle" | "driver" | "trip") => {
-    const map: Record<string, { bg: string; color: string; border: string }> = {
-      available:  { bg: "rgba(16,185,129,0.08)",  color: "#34d399", border: "rgba(16,185,129,0.2)"  },
-      on_trip:    { bg: "rgba(6,182,212,0.08)",   color: "#22d3ee", border: "rgba(6,182,212,0.2)"   },
-      in_shop:    { bg: "rgba(245,158,11,0.08)",  color: "#fbbf24", border: "rgba(245,158,11,0.2)"  },
-      retired:    { bg: "rgba(244,63,94,0.08)",   color: "#fb7185", border: "rgba(244,63,94,0.2)"   },
-      off_duty:   { bg: "rgba(100,116,139,0.1)",  color: "#94a3b8", border: "rgba(100,116,139,0.2)" },
-      suspended:  { bg: "rgba(244,63,94,0.08)",   color: "#fb7185", border: "rgba(244,63,94,0.2)"   },
-      draft:      { bg: "rgba(100,116,139,0.1)",  color: "#94a3b8", border: "rgba(100,116,139,0.2)" },
-      dispatched: { bg: "rgba(6,182,212,0.08)",   color: "#22d3ee", border: "rgba(6,182,212,0.2)"   },
-      completed:  { bg: "rgba(16,185,129,0.08)",  color: "#34d399", border: "rgba(16,185,129,0.2)"  },
-      cancelled:  { bg: "rgba(244,63,94,0.08)",   color: "#fb7185", border: "rgba(244,63,94,0.2)"   },
-    };
-    const s = map[status] || map["draft"];
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          padding: "3px 10px",
-          borderRadius: "999px",
-          fontSize: "10px",
-          fontWeight: 700,
-          letterSpacing: "0.08em",
-          textTransform: "uppercase",
-          background: s.bg,
-          color: s.color,
-          border: `1px solid ${s.border}`,
-        }}
+        {/* Navigation Groups */}
+        <nav className="p-3 space-y-5">
+          {navSections.map((section) => {
+            const visibleItems = section.items.filter((i) => isTabAllowed(i.id));
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={section.title}>
+                <div
+                  className="px-3 mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest"
+                  style={{ color: "#686f7d" }}
+                >
+                  {section.title}
+                </div>
+                <div className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleTabChange(item.id)}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] transition-colors cursor-pointer"
+                        style={{
+                          background: isActive ? "var(--bg-sidebar-active)" : "transparent",
+                          color: isActive ? "var(--text-sidebar-hi)" : "var(--text-sidebar)",
+                          fontWeight: isActive ? 600 : 500,
+                          border: "none",
+                        }}
+                        onMouseEnter={(e) => {
+                          if (!isActive) e.currentTarget.style.background = "var(--bg-sidebar-hover)";
+                        }}
+                        onMouseLeave={(e) => {
+                          if (!isActive) e.currentTarget.style.background = "transparent";
+                        }}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            style={{
+                              width: "3px",
+                              height: "14px",
+                              borderRadius: "2px",
+                              background: isActive ? "var(--accent)" : "transparent",
+                              marginLeft: "-6px",
+                              flexShrink: 0,
+                            }}
+                          />
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            fill="none"
+                            stroke={isActive ? "var(--accent)" : "currentColor"}
+                            viewBox="0 0 24 24"
+                          >
+                            {item.icon}
+                          </svg>
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.count !== undefined && (
+                          <span
+                            className="font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold"
+                            style={{
+                              background: (item as any).alertBadge
+                                ? "rgba(245, 158, 11, 0.16)"
+                                : "rgba(255, 255, 255, 0.08)",
+                              color: (item as any).alertBadge ? "#fbbf24" : "#d4d4d8",
+                            }}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* User Footer */}
+      <div
+        className="p-3.5"
+        style={{ borderTop: "1px solid var(--border-sidebar)" }}
       >
-        {status}
-      </span>
-    );
+        <div
+          className="p-2.5 rounded-lg flex items-center gap-2.5 mb-2.5"
+          style={{ background: "var(--bg-sidebar-hover)" }}
+        >
+          <div
+            className="w-8 h-8 rounded-md flex items-center justify-center font-mono text-xs font-bold shrink-0"
+            style={{ background: "var(--accent)", color: "#ffffff" }}
+          >
+            {getInitials(currentUser.name)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white truncate">
+              {currentUser.name}
+            </div>
+            <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 truncate">
+              {currentUser.role}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+          style={{
+            background: "transparent",
+            color: "var(--text-sidebar)",
+            border: "1px solid var(--border-sidebar)",
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.background = "rgba(190, 18, 60, 0.14)";
+            e.currentTarget.style.color = "#fda4af";
+            e.currentTarget.style.borderColor = "rgba(190, 18, 60, 0.35)";
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.background = "transparent";
+            e.currentTarget.style.color = "var(--text-sidebar)";
+            e.currentTarget.style.borderColor = "var(--border-sidebar)";
+          }}
+        >
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+          </svg>
+          Sign Out
+        </button>
+      </div>
+    </>
+  );
+
+  // Determine Header Primary CTA
+  const getPrimaryCTA = () => {
+    if (activeTab === "vehicles" && currentUser.role === "manager") {
+      return { label: "Register Vehicle", onClick: () => setShowVehicleModal(true) };
+    }
+    if (activeTab === "drivers" && (currentUser.role === "manager" || currentUser.role === "safety")) {
+      return { label: "Add Driver", onClick: () => setShowDriverModal(true) };
+    }
+    if (activeTab === "maintenance" && isFinancialRole) {
+      return { label: "Log Service Order", onClick: () => setShowMaintenanceModal(true) };
+    }
+    if (activeTab === "finance" && isFinancialRole) {
+      return financeSubTab === "expenses"
+        ? { label: "Log Expense", onClick: () => setShowExpenseModal(true) }
+        : { label: "Log Fuel", onClick: () => setShowFuelModal(true) };
+    }
+    if (
+      (activeTab === "dashboard" || activeTab === "trips") &&
+      currentUser.role !== "safety" &&
+      currentUser.role !== "analyst"
+    ) {
+      return { label: "Plan Trip", onClick: () => setShowTripModal(true) };
+    }
+    return null;
   };
+
+  const primaryCTA = getPrimaryCTA();
+  const currentMeta = pageMeta[activeTab] || pageMeta.dashboard;
 
   return (
     <div
       className="flex h-screen overflow-hidden"
-      style={{ background: "var(--bg-base)", color: "var(--text-primary)", fontFamily: "'Inter', sans-serif" }}
+      style={{ background: "var(--bg-base)", color: "var(--text-primary)" }}
     >
-
-      {/* ── Toast Notifications ── */}
+      {/* Toast Notifications */}
       {errorMsg && (
         <div
-          className="fixed top-4 right-4 z-50 flex items-center gap-3 px-5 py-3.5 rounded-xl text-sm font-semibold animate-fade-in"
+          className="fixed top-4 right-4 z-50 flex items-center gap-2.5 px-4 py-3 rounded-lg text-xs font-semibold animate-fade-in"
           style={{
-            background: "rgba(244,63,94,0.12)",
-            border: "1px solid rgba(244,63,94,0.3)",
-            color: "#fb7185",
-            boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
-            backdropFilter: "blur(8px)",
+            background: "var(--bg-surface)",
+            border: "1px solid rgba(190, 18, 60, 0.4)",
+            color: "var(--status-danger)",
+            boxShadow: "var(--modal-shadow)",
           }}
         >
-          <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-          </svg>
+          <span className="w-2 h-2 rounded-full" style={{ background: "var(--status-danger)" }} />
           {errorMsg}
         </div>
       )}
       {successMsg && (
         <div
-          className="fixed top-4 right-4 z-50 flex items-center gap-3 px-5 py-3.5 rounded-xl text-sm font-semibold animate-fade-in"
+          className="fixed top-4 right-4 z-50 flex items-center gap-2.5 px-4 py-3 rounded-lg text-xs font-semibold animate-fade-in"
           style={{
-            background: "rgba(16,185,129,0.1)",
-            border: "1px solid rgba(16,185,129,0.25)",
-            color: "#34d399",
-            boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
-            backdropFilter: "blur(8px)",
+            background: "var(--bg-surface)",
+            border: "1px solid rgba(15, 118, 110, 0.4)",
+            color: "var(--status-success)",
+            boxShadow: "var(--modal-shadow)",
           }}
         >
-          <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          </svg>
+          <span className="w-2 h-2 rounded-full" style={{ background: "var(--status-success)" }} />
           {successMsg}
         </div>
       )}
 
-      {/* ── Sidebar ── */}
+      {/* Desktop Sidebar */}
       <aside
-        className="flex flex-col justify-between shrink-0"
+        className="hidden lg:flex flex-col justify-between shrink-0"
         style={{
-          width: "var(--sidebar-width)",
-          background: "var(--bg-surface)",
-          borderRight: "1px solid var(--border-subtle)",
+          width: "248px",
+          minWidth: "248px",
+          background: "var(--bg-sidebar)",
+          borderRight: "1px solid var(--border-sidebar)",
         }}
       >
-        <div>
-          {/* Logo */}
-          <div
-            className="flex items-center gap-3 p-5"
-            style={{
-              background: "var(--sidebar-brand-bg)",
-              borderBottom: "1px solid var(--border-subtle)",
-            }}
-          >
-            <div
-              className="p-2 rounded-xl shrink-0"
-              style={{
-                background: "linear-gradient(135deg, #1d4ed8, #2563eb)",
-                boxShadow: "0 4px 12px rgba(37,99,235,0.4)",
-              }}
-            >
-              <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 17a2 2 0 11-4 0 2 2 0 014 0zM19 17a2 2 0 11-4 0 2 2 0 014 0z"/>
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10M21 16v-4a1 1 0 00-1-1h-7m7 5H3"/>
-              </svg>
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight text-white">TransitOps</div>
-              <div className="text-[10px] font-medium" style={{ color: "#60a5fa", opacity: 0.8 }}>Enterprise Platform</div>
-            </div>
-          </div>
-
-          {/* Nav */}
-          <nav className="p-3 space-y-1">
-            {navItems.map(item =>
-              isTabAllowed(item.id) ? (
-                <button
-                  key={item.id}
-                  onClick={() => handleTabChange(item.id)}
-                  style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    padding: "10px 14px",
-                    borderRadius: "8px",
-                    textAlign: "left",
-                    fontSize: "13px",
-                    fontWeight: activeTab === item.id ? 600 : 500,
-                    border: "none",
-                    cursor: "pointer",
-                    transition: "all 0.15s ease",
-                    background: activeTab === item.id
-                      ? "linear-gradient(135deg, rgba(29,78,216,0.35) 0%, rgba(37,99,235,0.25) 100%)"
-                      : "transparent",
-                    color: activeTab === item.id ? "#93c5fd" : "var(--text-muted)",
-                    borderLeft: activeTab === item.id ? "2px solid #2563eb" : "2px solid transparent",
-                    boxShadow: activeTab === item.id ? "0 2px 12px rgba(37,99,235,0.15)" : "none",
-                  }}
-                >
-                  <svg className="w-4.5 h-4.5 shrink-0" style={{ width: "18px", height: "18px" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    {item.icon}
-                  </svg>
-                  {item.label}
-                </button>
-              ) : null
-            )}
-          </nav>
-        </div>
-
-        {/* User Profile */}
-        <div
-          className="p-4"
-          style={{ borderTop: "1px solid var(--border-subtle)" }}
-        >
-          <div className="mb-3">
-            <div className="text-[10px] font-semibold uppercase tracking-widest mb-1.5" style={{ color: "var(--text-muted)" }}>
-              Signed In As
-            </div>
-            <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-              {currentUser.name}
-            </div>
-            <div className="text-[11px] font-mono mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
-              {currentUser.email}
-            </div>
-            <div className="mt-2">
-              <span
-                className="badge"
-                style={{
-                  background: "rgba(37,99,235,0.12)",
-                  color: "#60a5fa",
-                  border: "1px solid rgba(37,99,235,0.25)",
-                }}
-              >
-                {currentUser.role}
-              </span>
-            </div>
-          </div>
-          <button
-            onClick={handleSignOut}
-            style={{
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "8px",
-              padding: "9px 14px",
-              borderRadius: "8px",
-              fontSize: "12px",
-              fontWeight: 600,
-              background: "var(--bg-elevated)",
-              color: "var(--text-secondary)",
-              border: "1px solid var(--border-default)",
-              cursor: "pointer",
-              transition: "all 0.2s ease",
-            }}
-            onMouseEnter={e => {
-              (e.currentTarget as HTMLButtonElement).style.background = "rgba(244,63,94,0.08)";
-              (e.currentTarget as HTMLButtonElement).style.color = "#fb7185";
-              (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(244,63,94,0.25)";
-            }}
-            onMouseLeave={e => {
-              (e.currentTarget as HTMLButtonElement).style.background = "var(--bg-elevated)";
-              (e.currentTarget as HTMLButtonElement).style.color = "var(--text-secondary)";
-              (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--border-default)";
-            }}
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
-            </svg>
-            Sign Out
-          </button>
-        </div>
+        {renderSidebarContent()}
       </aside>
 
-      {/* ── Main Panel ── */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      {/* Mobile Drawer Sidebar */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          style={{ background: "var(--overlay-bg)" }}
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <aside
+            className="w-[260px] h-full flex flex-col justify-between"
+            style={{ background: "var(--bg-sidebar)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
 
-        {/* Top Header */}
+      {/* Main Content Workspace */}
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Top Bar */}
         <header
-          className="flex items-center justify-between px-8"
+          className="flex items-center justify-between px-4 sm:px-7 py-3 gap-4 shrink-0"
           style={{
-            height: "60px",
             background: "var(--bg-surface)",
             borderBottom: "1px solid var(--border-subtle)",
-            flexShrink: 0,
           }}
         >
-          <div className="flex items-center gap-3">
-            <h1
-              className="text-lg font-semibold capitalize"
-              style={{ color: "var(--text-primary)" }}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              className="lg:hidden p-1.5 rounded-md cursor-pointer"
+              style={{
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+              onClick={() => setMobileNavOpen(true)}
             >
-              {activeTab === "dashboard" ? "Operations Dashboard" :
-               activeTab === "vehicles"  ? "Fleet Vehicles" :
-               activeTab === "drivers"   ? "Drivers Directory" : "Trip Planner"}
-            </h1>
-            {loading && (
-              <span
-                className="inline-block w-1.5 h-1.5 rounded-full ml-1"
-                style={{ background: "#2563eb", animation: "pulseGlow 1.2s ease-in-out infinite" }}
-              />
-            )}
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-base sm:text-lg font-bold tracking-tight truncate" style={{ color: "var(--text-primary)" }}>
+                  {currentMeta.title}
+                </h1>
+                {loading && (
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded" style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}>
+                    SYNCING...
+                  </span>
+                )}
+              </div>
+              <p className="text-xs truncate hidden sm:block" style={{ color: "var(--text-muted)" }}>
+                {currentMeta.subtitle}
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
+            {lastSynced && (
+              <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[11px] mr-1" style={{ color: "var(--text-muted)" }}>
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--status-success)" }} />
+                {lastSynced}
+              </span>
+            )}
+
             <ThemeToggle />
+
             <button
+              type="button"
               onClick={() => fetchData()}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "7px 14px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 600,
-                background: "var(--bg-elevated)",
+                background: "var(--bg-surface)",
                 color: "var(--text-secondary)",
                 border: "1px solid var(--border-default)",
-                cursor: "pointer",
-                transition: "all 0.2s",
               }}
             >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.2M4 9h5v5"/>
+              <svg className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.2M4 9h5v5" />
               </svg>
-              Sync
+              <span className="hidden sm:inline">Refresh</span>
             </button>
 
-            {/* CSV Export */}
             {(activeTab === "vehicles" || activeTab === "drivers" || activeTab === "trips") && (
               <button
+                type="button"
                 onClick={() => {
-                  if (activeTab === "vehicles") handleExportCSV(vehicles, "vehicles_registry.csv");
-                  else if (activeTab === "drivers") handleExportCSV(drivers, "drivers_directory.csv");
-                  else handleExportCSV(trips, "trips_logs.csv");
+                  if (activeTab === "vehicles") handleExportCSV(vehicles, "transitops_vehicles.csv");
+                  else if (activeTab === "drivers") handleExportCSV(drivers, "transitops_drivers.csv");
+                  else handleExportCSV(trips, "transitops_trips.csv");
                 }}
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "7px 14px",
-                  borderRadius: "8px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  background: "rgba(16,185,129,0.08)",
-                  color: "#34d399",
-                  border: "1px solid rgba(16,185,129,0.2)",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-secondary)",
+                  border: "1px solid var(--border-default)",
                 }}
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                 </svg>
                 Export CSV
               </button>
             )}
 
-            {/* Add / Plan Button */}
-            {(currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' && currentUser.role !== 'safety' && currentUser.role !== 'analyst') && (
+            {primaryCTA && (
               <button
-                onClick={() => {
-                  if (activeTab === "vehicles") setShowVehicleModal(true);
-                  else if (activeTab === "drivers") setShowDriverModal(true);
-                  else setShowTripModal(true);
-                }}
-                className="btn-primary"
+                type="button"
+                onClick={primaryCTA.onClick}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "7px 16px",
-                  borderRadius: "8px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  background: "linear-gradient(135deg, #1d4ed8, #2563eb)",
-                  color: "#fff",
+                  background: "var(--accent)",
+                  color: "#ffffff",
                   border: "none",
-                  cursor: "pointer",
-                  boxShadow: "0 2px 10px rgba(37,99,235,0.3)",
-                  transition: "all 0.2s",
                 }}
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M12 4v16m8-8H4" />
                 </svg>
-                {activeTab === "vehicles" ? "Register Vehicle" : activeTab === "drivers" ? "Add Driver" : "Plan Trip"}
-              </button>
-            )}
-            {(currentUser.role === 'driver' || currentUser.role === 'dispatcher') && activeTab === "trips" && (
-              <button
-                onClick={() => setShowTripModal(true)}
-                className="btn-primary"
-                style={{
-                  display: "flex", alignItems: "center", gap: "6px",
-                  padding: "7px 16px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
-                  background: "linear-gradient(135deg, #1d4ed8, #2563eb)",
-                  color: "#fff", border: "none", cursor: "pointer",
-                  boxShadow: "0 2px 10px rgba(37,99,235,0.3)",
-                }}
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/>
-                </svg>
-                Plan Trip
+                {primaryCTA.label}
               </button>
             )}
           </div>
         </header>
 
-        {/* Content Body */}
-        <div
-          className="flex-1 overflow-y-auto p-7"
-          style={{ background: "var(--bg-base)" }}
-        >
-          {/* Compliance Expiry Alert Banner */}
-          {complianceAlerts.length > 0 && (currentUser.role === 'manager' || currentUser.role === 'safety') && (
-            <div className="mb-8 bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-center justify-between gap-4 shadow-lg shadow-amber-500/5 animate-pulse">
-              <div className="flex items-center gap-3">
-                <div className="bg-amber-500/20 p-2 rounded-lg text-amber-500">
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                </div>
-                <div>
-                  <h4 className="font-bold text-amber-400">Driver License Compliance Alert</h4>
-                  <p className="text-slate-300 text-sm mt-0.5">
-                    We detected <strong>{complianceAlerts.length} driver(s)</strong> whose license is expiring within the next 15 days. Simulated alert email(s) have been successfully sent to the Safety Officer (`safety@transitops.com`).
-                  </p>
-                </div>
-              </div>
-              <button 
-                onClick={() => {
-                  setActiveTab("drivers");
-                  setStatusFilter("all");
-                  setSearchQuery("Expiring");
+        {/* Scrollable Content Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-7 space-y-6">
+          {/* Compact Compliance Strip */}
+          {complianceAlerts.length > 0 &&
+            (currentUser.role === "manager" || currentUser.role === "safety") &&
+            activeTab === "dashboard" && (
+              <div
+                className="px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-3"
+                style={{
+                  background: "rgba(180, 83, 9, 0.08)",
+                  border: "1px solid rgba(180, 83, 9, 0.25)",
                 }}
-                className="shrink-0 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-4 py-2 rounded-lg text-sm transition-all"
               >
-                Resolve Alerts
-              </button>
-            </div>
-          )}
-          {activeTab === "dashboard" && (
-            <div className="space-y-7 animate-fade-in">
+                <div className="flex items-center gap-3 min-w-0">
+                  <svg className="w-4 h-4 shrink-0" style={{ color: "var(--status-warning)" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                  <div className="text-xs" style={{ color: "var(--text-primary)" }}>
+                    <strong>{complianceAlerts.length} commercial license(s)</strong> expiring within 15 days:{" "}
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      {complianceAlerts.map((a) => `${a.driverName} (${daysUntil(a.expiryDate)}d)`).join(", ")}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("drivers");
+                    setSearchQuery("");
+                    setStatusFilter("expiring");
+                  }}
+                  className="px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
+                  style={{
+                    background: "var(--bg-surface)",
+                    color: "var(--status-warning)",
+                    border: "1px solid rgba(180, 83, 9, 0.3)",
+                  }}
+                >
+                  Review Expiring
+                </button>
+              </div>
+            )}
 
-              {/* KPI Cards */}
-              {currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' && currentUser.role !== 'safety' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                  {[
-                    {
-                      label: "Active Vehicles",
-                      value: kpis.active_vehicles,
-                      suffix: "In Fleet",
-                      color: "#60a5fa",
-                      glow: "rgba(37,99,235,0.2)",
-                      border: "rgba(37,99,235,0.25)",
-                      bg: "rgba(37,99,235,0.06)",
-                      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M19 16v3c0 1-1 2-2 2H7c-1 0-2-1-2-2v-3m14 0V9a2 2 0 00-2-2h-2M5 16V9a2 2 0 012-2h2m10 9a2 2 0 01-2 2H7a2 2 0 01-2-2m14-5V7a2 2 0 00-2-2h-2M5 9V7a2 2 0 012-2h2m0 0V2h6v3M9 7h6"/>
-                    },
-                    {
-                      label: "Available",
-                      value: kpis.available_vehicles,
-                      suffix: "Ready",
-                      color: "#34d399",
-                      glow: "rgba(16,185,129,0.2)",
-                      border: "rgba(16,185,129,0.25)",
-                      bg: "rgba(16,185,129,0.06)",
-                      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    },
-                    {
-                      label: "In Maintenance",
-                      value: kpis.in_maintenance,
-                      suffix: "In Shop",
-                      color: "#fbbf24",
-                      glow: "rgba(245,158,11,0.2)",
-                      border: "rgba(245,158,11,0.25)",
-                      bg: "rgba(245,158,11,0.06)",
-                      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>,
-                    },
-                    {
-                      label: "Fleet Utilization",
-                      value: `${kpis.fleet_utilization.toFixed(1)}%`,
-                      suffix: "Active",
-                      color: "#a78bfa",
-                      glow: "rgba(139,92,246,0.2)",
-                      border: "rgba(139,92,246,0.25)",
-                      bg: "rgba(139,92,246,0.06)",
-                      icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
-                    },
-                  ].map(card => (
-                    <div
-                      key={card.label}
-                      className="enterprise-card"
-                      style={{
-                        padding: "24px",
-                        position: "relative",
-                        overflow: "hidden",
-                      }}
-                    >
-                      {/* Left accent bar */}
-                      <div style={{
-                        position: "absolute", left: 0, top: 0, bottom: 0,
-                        width: "3px", background: card.color, borderRadius: "0 2px 2px 0",
-                      }} />
-                      {/* Glow orb */}
-                      <div style={{
-                        position: "absolute", top: "-20px", right: "-20px",
-                        width: "80px", height: "80px", borderRadius: "50%",
-                        background: card.glow, filter: "blur(20px)",
-                      }} />
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className="text-xs font-semibold uppercase tracking-widest mb-4" style={{ color: "var(--text-muted)" }}>
-                            {card.label}
-                          </div>
-                          <div className="text-4xl font-extrabold" style={{ color: card.color }}>
-                            {card.value}
-                          </div>
-                          <div className="text-xs mt-1.5" style={{ color: "var(--text-muted)" }}>
-                            {card.suffix}
-                          </div>
-                        </div>
+          {/* ============================================================
+              TAB 1: OPERATIONS OVERVIEW
+              ============================================================ */}
+          {activeTab === "dashboard" && (
+            <div className="space-y-6 animate-fade-in">
+              {/* Top KPI Strip */}
+              {currentUser.role !== "driver" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div className="ops-card p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                        Active Fleet Units
+                      </span>
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded" style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)" }}>
+                        {(totalCapacityKg / 1000).toFixed(1)}t cap
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-baseline gap-2">
+                      <span className="text-3xl font-extrabold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {kpis.active_vehicles}
+                      </span>
+                      <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                        of {totalVehiclesCount} registered
+                      </span>
+                    </div>
+                    <div className="mt-3 pt-3 text-xs flex items-center gap-3" style={{ borderTop: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}>
+                      <span><strong>{availableCount}</strong> ready</span>
+                      <span>·</span>
+                      <span><strong>{onTripCount}</strong> on route</span>
+                      <span>·</span>
+                      <span><strong>{inShopCount}</strong> in shop</span>
+                    </div>
+                  </div>
+
+                  <div className="ops-card p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                        Fleet Utilization
+                      </span>
+                      <span className="font-mono text-[11px]" style={{ color: "var(--status-info)" }}>
+                        DISPATCHED
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-baseline gap-2">
+                      <span className="text-3xl font-extrabold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {kpis.fleet_utilization.toFixed(1)}%
+                      </span>
+                      <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                        active load rate
+                      </span>
+                    </div>
+                    <div className="mt-3 pt-3" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                      <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
                         <div
-                          className="p-2.5 rounded-xl"
-                          style={{ background: card.bg, border: `1px solid ${card.border}` }}
-                        >
-                          <svg className="w-5 h-5" style={{ color: card.color }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            {card.icon}
-                          </svg>
-                        </div>
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.min(100, kpis.fleet_utilization)}%`, background: "var(--accent)" }}
+                        />
                       </div>
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="ops-card p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                        {isFinancialRole ? "Open Maintenance" : "Trip Queue"}
+                      </span>
+                      <span className="font-mono text-[11px]" style={{ color: "var(--status-warning)" }}>
+                        {isFinancialRole ? `${openMaintOrders.length} ORDERS` : `${kpis.pending_trips} DRAFT`}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-baseline gap-2">
+                      <span className="text-3xl font-extrabold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {isFinancialRole ? formatCurrency(openMaintCost) : kpis.active_trips}
+                      </span>
+                    </div>
+                    <div className="mt-3 pt-3 text-xs" style={{ borderTop: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}>
+                      {isFinancialRole
+                        ? `${kpis.in_maintenance} unit(s) currently in repair bay`
+                        : `${kpis.pending_trips} draft trip(s) waiting dispatch`}
+                    </div>
+                  </div>
+
+                  <div className="ops-card p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                        Completed Deliveries
+                      </span>
+                      <span className="font-mono text-[11px]" style={{ color: "var(--status-success)" }}>
+                        {avgFleetEfficiency ? `${avgFleetEfficiency.toFixed(1)} km/L` : "LOGGED"}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-baseline gap-2">
+                      <span className="text-3xl font-extrabold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {trips.filter((t) => t.state === "completed").length}
+                      </span>
+                      <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                        of {trips.length} total trips
+                      </span>
+                    </div>
+                    <div className="mt-3 pt-3 text-xs" style={{ borderTop: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}>
+                      {formatNumber(
+                        trips
+                          .filter((t) => t.state === "completed")
+                          .reduce((s, t) => s + (t.actualDistance || 0), 0)
+                      )}{" "}
+                      km logged across corridors
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-xl">
-                  <div className="enterprise-card" style={{ padding: "24px" }}>
-                    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: "#22d3ee" }} />
-                    <div className="text-xs font-semibold uppercase tracking-widest mb-4" style={{ color: "var(--text-muted)" }}>Active Dispatched Trips</div>
-                    <div className="text-4xl font-extrabold" style={{ color: "#22d3ee" }}>{kpis.active_trips}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+                  <div className="ops-card p-5">
+                    <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                      Active Assigned Trips
+                    </div>
+                    <div className="text-3xl font-extrabold mt-2 tabular-nums" style={{ color: "var(--accent)" }}>
+                      {kpis.active_trips}
+                    </div>
                   </div>
-                  <div className="enterprise-card" style={{ padding: "24px" }}>
-                    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: "#94a3b8" }} />
-                    <div className="text-xs font-semibold uppercase tracking-widest mb-4" style={{ color: "var(--text-muted)" }}>Planned Draft Trips</div>
-                    <div className="text-4xl font-extrabold" style={{ color: "var(--text-secondary)" }}>{kpis.pending_trips}</div>
+                  <div className="ops-card p-5">
+                    <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                      Scheduled Drafts
+                    </div>
+                    <div className="text-3xl font-extrabold mt-2 tabular-nums" style={{ color: "var(--text-primary)" }}>
+                      {kpis.pending_trips}
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* Charts */}
-              {currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' && currentUser.role !== 'safety' && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-                  {/* Donut Chart */}
-                  <div
-                    className="enterprise-card"
-                    style={{ padding: "24px" }}
-                  >
-                    <h3 className="text-sm font-semibold mb-6" style={{ color: "var(--text-primary)" }}>
-                      Vehicle Status Distribution
-                    </h3>
-                    <div className="flex items-center justify-around gap-6">
-                      <div className="relative w-36 h-36">
-                        <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                          <circle cx="18" cy="18" r="15.915" fill="none" stroke="var(--bg-elevated)" strokeWidth="3"/>
-                          <circle cx="18" cy="18" r="15.915" fill="none" stroke="#10b981" strokeWidth="3.2"
-                            strokeDasharray={`${totalVehiclesCount > 0 ? (availableCount / totalVehiclesCount) * 100 : 0} ${100 - (totalVehiclesCount > 0 ? (availableCount / totalVehiclesCount) * 100 : 0)}`}
-                            strokeDashoffset="0"
-                          />
-                          <circle cx="18" cy="18" r="15.915" fill="none" stroke="#06b6d4" strokeWidth="3.2"
-                            strokeDasharray={`${totalVehiclesCount > 0 ? (onTripCount / totalVehiclesCount) * 100 : 0} ${100 - (totalVehiclesCount > 0 ? (onTripCount / totalVehiclesCount) * 100 : 0)}`}
-                            strokeDashoffset={`-${totalVehiclesCount > 0 ? (availableCount / totalVehiclesCount) * 100 : 0}`}
-                          />
-                          <circle cx="18" cy="18" r="15.915" fill="none" stroke="#f59e0b" strokeWidth="3.2"
-                            strokeDasharray={`${totalVehiclesCount > 0 ? (inShopCount / totalVehiclesCount) * 100 : 0} ${100 - (totalVehiclesCount > 0 ? (inShopCount / totalVehiclesCount) * 100 : 0)}`}
-                            strokeDashoffset={`-${totalVehiclesCount > 0 ? ((availableCount + onTripCount) / totalVehiclesCount) * 100 : 0}`}
-                          />
-                        </svg>
-                        <div className="absolute inset-0 flex flex-col items-center justify-center">
-                          <span className="text-2xl font-extrabold" style={{ color: "var(--text-primary)" }}>{totalVehiclesCount}</span>
-                          <span className="text-[10px] uppercase tracking-widest font-semibold" style={{ color: "var(--text-muted)" }}>Total</span>
-                        </div>
+              {/* Row 2: Analytical Breakdown */}
+              {currentUser.role !== "driver" && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  {/* Fleet Availability Breakdown (5 cols) */}
+                  <div className="ops-card p-6 lg:col-span-5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                          Fleet Status Allocation
+                        </h3>
+                        <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                          {totalVehiclesCount} UNITS
+                        </span>
                       </div>
-                      <div className="space-y-3">
+
+                      {/* Multi-segment bar */}
+                      <div className="w-full h-3 rounded-md overflow-hidden flex gap-0.5 mb-6" style={{ background: "var(--bg-elevated)" }}>
+                        {totalVehiclesCount > 0 && (
+                          <>
+                            <div style={{ width: `${(availableCount / totalVehiclesCount) * 100}%`, background: "#0f766e" }} title={`Available: ${availableCount}`} />
+                            <div style={{ width: `${(onTripCount / totalVehiclesCount) * 100}%`, background: "#1d4ed8" }} title={`On Route: ${onTripCount}`} />
+                            <div style={{ width: `${(inShopCount / totalVehiclesCount) * 100}%`, background: "#b45309" }} title={`In Shop: ${inShopCount}`} />
+                            <div style={{ width: `${(retiredCount / totalVehiclesCount) * 100}%`, background: "#94a3b8" }} title={`Retired: ${retiredCount}`} />
+                          </>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
                         {[
-                          { label: "Available", count: availableCount, color: "#10b981" },
-                          { label: "On Trip",   count: onTripCount,   color: "#06b6d4" },
-                          { label: "In Shop",   count: inShopCount,   color: "#f59e0b" },
-                          { label: "Retired",   count: retiredCount,  color: "#475569" },
-                        ].map(item => (
-                          <div key={item.label} className="flex items-center gap-2.5">
-                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: item.color }}/>
-                            <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-                              {item.label}: <strong style={{ color: "var(--text-primary)" }}>{item.count}</strong>
-                            </span>
+                          { label: "Available", count: availableCount, color: "#0f766e", sub: "Ready for dispatch" },
+                          { label: "On Route", count: onTripCount, color: "#1d4ed8", sub: "Active corridors" },
+                          { label: "In Shop", count: inShopCount, color: "#b45309", sub: "Repair bay" },
+                          { label: "Retired", count: retiredCount, color: "#94a3b8", sub: "Decommissioned" },
+                        ].map((s) => (
+                          <div
+                            key={s.label}
+                            className="p-3 rounded-lg"
+                            style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                                <span className="w-2 h-2 rounded-full" style={{ background: s.color }} />
+                                {s.label}
+                              </span>
+                              <span className="font-mono text-sm font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                                {s.count}
+                              </span>
+                            </div>
+                            <div className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
+                              {s.sub}
+                            </div>
                           </div>
                         ))}
                       </div>
                     </div>
+
+                    <div className="mt-5 pt-4 flex items-center justify-between text-xs" style={{ borderTop: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>
+                      <span>Drivers on duty</span>
+                      <span className="font-mono font-semibold" style={{ color: "var(--text-primary)" }}>
+                        {drivers.filter((d) => d.status === "on_trip").length} active · {drivers.filter((d) => d.status === "available").length} standby
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Bar Chart */}
-                  <div className="enterprise-card" style={{ padding: "24px" }}>
-                    <h3 className="text-sm font-semibold mb-6" style={{ color: "var(--text-primary)" }}>
-                      Operational Cost per Vehicle
-                    </h3>
-                    <div className="space-y-4">
-                      {vehicles.slice(0, 5).map((v: any) => {
-                        const cost = v.total_operational_cost || 0;
-                        const maxCost = Math.max(...vehicles.map((veh: any) => veh.total_operational_cost || 0), 100);
-                        const pct = (cost / maxCost) * 100;
-                        return (
-                          <div key={v.id} className="space-y-1.5">
-                            <div className="flex justify-between text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                              <span>{v.name}</span>
-                              <span className="font-mono font-bold" style={{ color: "#60a5fa" }}>${cost.toFixed(2)}</span>
-                            </div>
-                            <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
-                              <div
-                                className="h-full rounded-full transition-all duration-500"
-                                style={{
-                                  width: `${pct}%`,
-                                  background: "linear-gradient(90deg, #1d4ed8, #2563eb, #38bdf8)",
-                                }}
-                              />
-                            </div>
+                  {/* Operational Cost & ROI OR Active Corridor Board (7 cols) */}
+                  <div className="ops-card p-6 lg:col-span-7">
+                    {isFinancialRole ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+                          <div>
+                            <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                              Unit Operating Spend & ROI (Top Vehicles)
+                            </h3>
+                            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                              Fuel, repair orders, and toll expenses against vehicle revenue
+                            </p>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="flex items-center gap-3 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#1d4ed8" }} />Fuel</span>
+                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#b45309" }} />Maint.</span>
+                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#64748b" }} />Tolls/Other</span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-4">
+                          {[...vehicles]
+                            .sort((a, b) => (b.total_operational_cost || 0) - (a.total_operational_cost || 0))
+                            .slice(0, 5)
+                            .map((v) => {
+                              const fuel = v.total_fuel_cost || 0;
+                              const maint = v.total_maintenance_cost || 0;
+                              const other = v.total_other_cost || 0;
+                              const total = v.total_operational_cost || 0;
+                              const maxOp = Math.max(
+                                ...vehicles.map((x) => x.total_operational_cost || 0),
+                                100
+                              );
+                              return (
+                                <div key={v.id} className="space-y-1.5">
+                                  <div className="flex items-center justify-between text-xs gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-semibold truncate" style={{ color: "var(--text-primary)" }}>
+                                        {v.name}
+                                      </span>
+                                      <span className="plate-chip hidden sm:inline-flex">{v.registrationNumber}</span>
+                                    </div>
+                                    <div className="flex items-center gap-3 shrink-0 font-mono">
+                                      <span
+                                        className="text-[11px] font-semibold"
+                                        style={{ color: (v.roi || 0) >= 0 ? "var(--status-success)" : "var(--status-danger)" }}
+                                      >
+                                        {(v.roi || 0) >= 0 ? "+" : ""}
+                                        {(v.roi || 0).toFixed(1)}% ROI
+                                      </span>
+                                      <span className="font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                                        {formatCurrency(total)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-2.5 rounded overflow-hidden flex" style={{ background: "var(--bg-elevated)" }}>
+                                    <div style={{ width: `${(fuel / maxOp) * 100}%`, background: "#1d4ed8" }} title={`Fuel: ${formatCurrency(fuel)}`} />
+                                    <div style={{ width: `${(maint / maxOp) * 100}%`, background: "#b45309" }} title={`Maintenance: ${formatCurrency(maint)}`} />
+                                    <div style={{ width: `${(other / maxOp) * 100}%`, background: "#64748b" }} title={`Tolls/Other: ${formatCurrency(other)}`} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between mb-4">
+                          <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                            Active Dispatched Corridors
+                          </h3>
+                          <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                            {trips.filter((t) => t.state === "dispatched").length} EN ROUTE
+                          </span>
+                        </div>
+                        <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                          {trips
+                            .filter((t) => t.state === "dispatched")
+                            .slice(0, 4)
+                            .map((t) => (
+                              <div key={t.id} className="py-3 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                                      {t.name}
+                                    </span>
+                                    <span className="plate-chip">{t.vehicle?.registrationNumber}</span>
+                                  </div>
+                                  <div className="text-xs mt-1 truncate" style={{ color: "var(--text-secondary)" }}>
+                                    {t.source} → {t.destination}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="font-mono text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
+                                    {formatNumber(t.cargoWeight)} kg
+                                  </div>
+                                  <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                                    {t.driver?.name}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* Recent Trips Table */}
-              <div
-                className="enterprise-card"
-                style={{ borderRadius: "12px", overflow: "hidden" }}
-              >
+              {/* Recent Trip Operations Table */}
+              <div className="ops-card overflow-hidden">
                 <div
-                  className="flex justify-between items-center px-6 py-4"
+                  className="px-5 py-4 flex items-center justify-between"
                   style={{ borderBottom: "1px solid var(--border-subtle)" }}
                 >
-                  <h3 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-                    {currentUser.role === 'driver' ? "My Assigned Trips" : "Recent Trip Operations (Last 10)"}
-                  </h3>
+                  <div>
+                    <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                      {currentUser.role === "driver" ? "My Assigned Trips" : "Recent Dispatch Ledger"}
+                    </h3>
+                  </div>
                   {isTabAllowed("trips") && (
                     <button
-                      onClick={() => setActiveTab("trips")}
-                      className="text-xs font-semibold flex items-center gap-1 transition-colors"
-                      style={{ color: "#60a5fa", background: "none", border: "none", cursor: "pointer" }}
+                      type="button"
+                      onClick={() => handleTabChange("trips")}
+                      className="text-xs font-semibold cursor-pointer"
+                      style={{ color: "var(--accent)", background: "none", border: "none" }}
                     >
-                      View All &rarr;
+                      Open Dispatch Board →
                     </button>
                   )}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left">
+                  <table className="w-full text-left border-collapse">
                     <thead>
                       <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-                        {["Reference", "Route", "Vehicle", "Driver", "Weight", "Distance", "Status", "Actions"].map(h => (
-                          <th key={h} className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                        {["Trip ID", "Corridor", "Vehicle", "Driver", "Load", "Distance", "Status", "Actions"].map((h) => (
+                          <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
                             {h}
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
                       {kpis.recent_trips.length === 0 ? (
                         <tr>
                           <td colSpan={8} className="text-center py-10 text-sm" style={{ color: "var(--text-muted)" }}>
-                            No trips planned yet. Click "Plan Trip" to begin.
+                            No trips recorded yet.
                           </td>
                         </tr>
                       ) : (
                         kpis.recent_trips.map((trip: any) => (
-                          <tr
-                            key={trip.id}
-                            className="transition-colors"
-                            style={{ borderBottom: "1px solid var(--border-subtle)" }}
-                            onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = "var(--bg-elevated)"}
-                            onMouseLeave={e => (e.currentTarget as HTMLTableRowElement).style.background = "transparent"}
-                          >
-                            <td className="px-5 py-4 font-mono font-bold text-sm" style={{ color: "var(--text-primary)" }}>{trip.name}</td>
-                            <td className="px-5 py-4 text-sm">
-                              <span style={{ color: "var(--text-secondary)" }}>{trip.source}</span>
-                              <span className="mx-1.5" style={{ color: "var(--text-muted)" }}>→</span>
-                              <span style={{ color: "var(--text-secondary)" }}>{trip.destination}</span>
+                          <tr key={trip.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                            <td className="px-4 py-3.5 font-mono text-xs font-bold whitespace-nowrap" style={{ color: "var(--text-primary)" }}>
+                              {trip.name}
                             </td>
-                            <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{trip.vehicle?.name || "N/A"}</td>
-                            <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{trip.driver?.name || "N/A"}</td>
-                            <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{trip.cargoWeight} kg</td>
-                            <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{trip.plannedDistance} km</td>
-                            <td className="px-5 py-4">{getStatusBadge(trip.state, "trip")}</td>
-                            <td className="px-5 py-4">
-                              <div className="flex items-center gap-2">
-                                {trip.state === "draft" && (
-                                  <button onClick={() => handleDispatchTrip(trip.id)} style={{ padding: "4px 12px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, background: "rgba(37,99,235,0.12)", color: "#60a5fa", border: "1px solid rgba(37,99,235,0.25)", cursor: "pointer" }}>
+                            <td className="px-4 py-3.5 text-xs">
+                              <div className="font-medium" style={{ color: "var(--text-primary)" }}>
+                                {trip.source}
+                              </div>
+                              <div style={{ color: "var(--text-muted)" }}>→ {trip.destination}</div>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs">
+                              <div className="font-medium" style={{ color: "var(--text-secondary)" }}>
+                                {trip.vehicle?.name || "—"}
+                              </div>
+                              {trip.vehicle?.registrationNumber && (
+                                <div className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                  {trip.vehicle.registrationNumber}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+                              {trip.driver?.name || "—"}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                              {formatNumber(trip.cargoWeight)} kg
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                              {trip.actualDistance ? `${trip.actualDistance} km` : `${trip.plannedDistance} km (est)`}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <StatusBadge status={trip.state} />
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-1.5">
+                                {trip.state === "draft" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDispatchTrip(trip.id)}
+                                    className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
+                                    style={{ background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-border)" }}
+                                  >
                                     Dispatch
                                   </button>
                                 )}
-                                {trip.state === "dispatched" && (
-                                  <button onClick={() => { setSelectedTrip(trip); setShowCompleteModal(true); }} style={{ padding: "4px 12px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, background: "rgba(16,185,129,0.1)", color: "#34d399", border: "1px solid rgba(16,185,129,0.2)", cursor: "pointer" }}>
+                                {trip.state === "dispatched" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedTrip(trip);
+                                      setCompletionForm({ actualDistance: String(trip.plannedDistance || ""), fuelConsumed: "" });
+                                      setShowCompleteModal(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
+                                    style={{ background: "rgba(15, 118, 110, 0.1)", color: "var(--status-success)", border: "1px solid rgba(15, 118, 110, 0.25)" }}
+                                  >
                                     Complete
                                   </button>
                                 )}
-                                {(trip.state === "draft" || trip.state === "dispatched") && (
-                                  <button onClick={() => handleCancelTrip(trip.id)} style={{ padding: "4px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: 600, background: "var(--bg-elevated)", color: "var(--text-muted)", border: "1px solid var(--border-default)", cursor: "pointer" }}>
+                                {(trip.state === "draft" || trip.state === "dispatched") && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelTrip(trip.id)}
+                                    className="px-2 py-1 rounded text-[11px] font-medium cursor-pointer"
+                                    style={{ background: "var(--bg-elevated)", color: "var(--text-muted)", border: "1px solid var(--border-default)" }}
+                                  >
                                     Cancel
                                   </button>
                                 )}
@@ -1219,319 +1683,645 @@ export default function Home() {
             </div>
           )}
 
-          {/* ── VEHICLES TAB ── */}
+          {/* ============================================================
+              TAB 2: FLEET REGISTRY
+              ============================================================ */}
           {activeTab === "vehicles" && (
             <div className="space-y-5 animate-fade-in">
-              {/* Filters */}
-              <div
-                className="flex flex-wrap gap-3 items-center p-4 rounded-xl"
-                style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}
-              >
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by vehicle name, registration, or region..."
-                  style={{ ...inputStyle, flex: "1", minWidth: "200px", marginTop: 0 }}
-                />
-                <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "160px", marginTop: 0 }}>
-                  <option value="all">All Statuses</option>
-                  <option value="available">Available</option>
-                  <option value="on_trip">On Trip</option>
-                  <option value="in_shop">In Shop</option>
-                  <option value="retired">Retired</option>
-                </select>
-                <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} style={{ ...inputStyle, width: "140px", marginTop: 0 }}>
-                  <option value="all">All Types</option>
-                  <option value="van">Van</option>
-                  <option value="truck">Truck</option>
-                  <option value="bike">Bike</option>
-                  <option value="other">Other</option>
-                </select>
+              {/* Filter Bar */}
+              <div className="ops-card p-4 flex flex-wrap gap-3 items-center justify-between">
+                <div className="flex flex-wrap gap-2.5 flex-1 min-w-[260px]">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search vehicle model, plate number, or corridor..."
+                    style={{ ...inputStyle, flex: 1, minWidth: "200px", marginTop: 0 }}
+                  />
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "150px", marginTop: 0 }}>
+                    <option value="all">All Statuses</option>
+                    <option value="available">Available</option>
+                    <option value="on_trip">On Route</option>
+                    <option value="in_shop">In Shop</option>
+                    <option value="retired">Retired</option>
+                  </select>
+                  <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={{ ...inputStyle, width: "130px", marginTop: 0 }}>
+                    <option value="all">All Types</option>
+                    <option value="truck">Trucks</option>
+                    <option value="van">Vans</option>
+                    <option value="bike">Cargo EV / Bike</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 rounded-lg" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}>
+                  {(["cards", "table"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setVehicleViewMode(mode)}
+                      className="px-3 py-1 rounded text-xs font-semibold capitalize cursor-pointer"
+                      style={{
+                        background: vehicleViewMode === mode ? "var(--bg-surface)" : "transparent",
+                        color: vehicleViewMode === mode ? "var(--text-primary)" : "var(--text-muted)",
+                        border: "none",
+                      }}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                {getFilteredVehicles().map((v: any) => (
-                  <div key={v.id} className="enterprise-card" style={{ padding: "20px" }}>
-                    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: v.status === "available" ? "#10b981" : v.status === "on_trip" ? "#06b6d4" : v.status === "in_shop" ? "#f59e0b" : "#475569" }} />
-                    <div className="flex justify-between items-start mb-4">
-                      {getStatusBadge(v.status, "vehicle")}
-                      {currentUser.role === 'manager' && (
-                        <button onClick={() => handleDeleteVehicle(v.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", padding: "2px" }}>
-                          <svg className="w-4.5 h-4.5" style={{ width: "18px", height: "18px", color: "inherit" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                          </svg>
-                        </button>
-                      )}
-                    </div>
-                    <h3 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>{v.name}</h3>
-                    <div className="text-xs font-mono mt-0.5" style={{ color: "var(--text-muted)" }}>{v.registrationNumber}</div>
-                    <div className="grid grid-cols-2 gap-3 mt-4 pt-4" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                      {[
-                        { label: "Max Load", val: `${v.maxLoadCapacity} kg` },
-                        { label: "Odometer", val: `${v.odometer} km` },
-                        ...(currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' && currentUser.role !== 'safety' ? [
-                          { label: "Op. Cost", val: `$${v.total_operational_cost?.toFixed(2) || "0.00"}` },
-                          { label: "ROI", val: `${v.roi?.toFixed(1) || "0.0"}%`, highlight: true },
-                        ] : []),
-                      ].map(item => (
-                        <div key={item.label}>
-                          <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{item.label}</div>
-                          <div className="text-sm font-semibold mt-0.5" style={{ color: (item as any).highlight ? "#60a5fa" : "var(--text-secondary)" }}>{item.val}</div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex justify-between mt-3 pt-3 text-xs" style={{ color: "var(--text-muted)", borderTop: "1px solid var(--border-subtle)" }}>
-                      <span>Region: <strong style={{ color: "var(--text-secondary)" }}>{v.region || "Global"}</strong></span>
-                      <span className="capitalize">Type: <strong style={{ color: "var(--text-secondary)" }}>{v.vehicleType}</strong></span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ── DRIVERS TAB ── */}
-          {activeTab === "drivers" && (
-            <div className="space-y-5 animate-fade-in">
-              <div className="flex gap-3 items-center p-4 rounded-xl" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
-                <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search by driver name or license number..." style={{ ...inputStyle, flex: "1", marginTop: 0 }} />
-                <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "160px", marginTop: 0 }}>
-                  <option value="all">All Statuses</option>
-                  <option value="available">Available</option>
-                  <option value="on_trip">On Trip</option>
-                  <option value="off_duty">Off Duty</option>
-                  <option value="suspended">Suspended</option>
-                </select>
-              </div>
-
-              <div className="enterprise-card" style={{ borderRadius: "12px", overflow: "hidden" }}>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-                        {["Name", "License Number", "Category", "Expiry Date", "Contact", ...(currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' ? ["Safety Score"] : []), "Status", ...(currentUser.role === 'manager' ? ["Delete"] : [])].map(h => (
-                          <th key={h} className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {getFilteredDrivers().map((d: any) => (
-                        <tr
-                          key={d.id}
-                          className="transition-colors"
-                          style={{ borderBottom: "1px solid var(--border-subtle)" }}
-                          onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = "var(--bg-elevated)"}
-                          onMouseLeave={e => (e.currentTarget as HTMLTableRowElement).style.background = "transparent"}
-                        >
-                          <td className="px-5 py-4 text-sm font-semibold" style={{ color: "var(--text-primary)" }}>{d.name}</td>
-                          <td className="px-5 py-4 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>{d.licenseNumber}</td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{d.licenseCategory || "Standard"}</td>
-                          <td className="px-5 py-4 text-sm">
-                            <span style={{ color: new Date(d.licenseExpiryDate) < new Date() ? "#fb7185" : "var(--text-secondary)", fontWeight: new Date(d.licenseExpiryDate) < new Date() ? 700 : 500 }}>
-                              {new Date(d.licenseExpiryDate).toLocaleDateString()}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{d.contactNumber || "N/A"}</td>
-                          {currentUser.role !== 'driver' && currentUser.role !== 'dispatcher' && (
-                            <td className="px-5 py-4">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold" style={{ color: d.safetyScore >= 80 ? "#34d399" : d.safetyScore >= 50 ? "#fbbf24" : "#fb7185" }}>
-                                  {d.safetyScore}%
-                                </span>
-                                <div className="w-16 h-1.5 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
-                                  <div className="h-full rounded-full" style={{ width: `${d.safetyScore}%`, background: d.safetyScore >= 80 ? "#10b981" : d.safetyScore >= 50 ? "#f59e0b" : "#f43f5e" }} />
-                                </div>
-                              </div>
-                            </td>
-                          )}
-                          <td className="px-5 py-4">{getStatusBadge(d.status, "driver")}</td>
-                          {currentUser.role === 'manager' && (
-                            <td className="px-5 py-4 text-right">
-                              <button onClick={() => handleDeleteDriver(d.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}>
-                                <svg className="w-4.5 h-4.5" style={{ width: "17px", height: "17px" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+              {vehicleViewMode === "cards" ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {filteredVehicles.map((v) => (
+                    <div key={v.id} className="ops-card p-5 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <span className="plate-chip">{v.registrationNumber}</span>
+                          <div className="flex items-center gap-2">
+                            <StatusBadge status={v.status} />
+                            {currentUser.role === "manager" && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteVehicle(v.id)}
+                                title="Remove Vehicle"
+                                style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                 </svg>
                               </button>
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
+                            )}
+                          </div>
+                        </div>
 
-          {/* ── TRIPS TAB ── */}
-          {activeTab === "trips" && (
-            <div className="space-y-5 animate-fade-in">
-              <div className="flex gap-3 items-center p-4 rounded-xl" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
-                <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search by trip reference, route, driver or vehicle..." style={{ ...inputStyle, flex: "1", marginTop: 0 }} />
-                <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "160px", marginTop: 0 }}>
-                  <option value="all">All States</option>
-                  <option value="draft">Draft</option>
-                  <option value="dispatched">Dispatched</option>
-                  <option value="completed">Completed</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-              </div>
+                        <h3 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>
+                          {v.name}
+                        </h3>
+                        <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                          {v.region || "Unassigned Corridor"} · <span className="uppercase font-mono">{v.vehicleType}</span>
+                        </p>
+                      </div>
 
-              <div className="enterprise-card" style={{ borderRadius: "12px", overflow: "hidden" }}>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-                        {["Reference", "Route", "Vehicle", "Driver", "Weight", "Planned", "Actual", "Status", "Actions"].map(h => (
-                          <th key={h} className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {getFilteredTrips().map((trip: any) => (
-                        <tr
-                          key={trip.id}
-                          className="transition-colors"
-                          style={{ borderBottom: "1px solid var(--border-subtle)" }}
-                          onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = "var(--bg-elevated)"}
-                          onMouseLeave={e => (e.currentTarget as HTMLTableRowElement).style.background = "transparent"}
-                        >
-                          <td className="px-5 py-4 font-mono font-bold text-sm" style={{ color: "var(--text-primary)" }}>{trip.name}</td>
-                          <td className="px-5 py-4 text-sm">
-                            <span style={{ color: "var(--text-secondary)" }}>{trip.source}</span>
-                            <span className="mx-1.5" style={{ color: "var(--text-muted)" }}>→</span>
-                            <span style={{ color: "var(--text-secondary)" }}>{trip.destination}</span>
-                          </td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{trip.vehicle?.name || "N/A"}</td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{trip.driver?.name || "N/A"}</td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{trip.cargoWeight} kg</td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{trip.plannedDistance} km</td>
-                          <td className="px-5 py-4 text-sm" style={{ color: "var(--text-muted)" }}>{trip.actualDistance ? `${trip.actualDistance} km` : "—"}</td>
-                          <td className="px-5 py-4">{getStatusBadge(trip.state, "trip")}</td>
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-2">
-                              {trip.state === "draft" && (
-                                <button onClick={() => handleDispatchTrip(trip.id)} style={{ padding: "4px 12px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, background: "rgba(37,99,235,0.12)", color: "#60a5fa", border: "1px solid rgba(37,99,235,0.25)", cursor: "pointer" }}>Dispatch</button>
-                              )}
-                              {trip.state === "dispatched" && (
-                                <button onClick={() => { setSelectedTrip(trip); setShowCompleteModal(true); }} style={{ padding: "4px 12px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, background: "rgba(16,185,129,0.1)", color: "#34d399", border: "1px solid rgba(16,185,129,0.2)", cursor: "pointer" }}>Complete</button>
-                              )}
-                              {(trip.state === "draft" || trip.state === "dispatched") && (
-                                <button onClick={() => handleCancelTrip(trip.id)} style={{ padding: "4px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: 600, background: "var(--bg-elevated)", color: "var(--text-muted)", border: "1px solid var(--border-default)", cursor: "pointer" }}>Cancel</button>
-                              )}
+                      <div className="grid grid-cols-2 gap-3 mt-4 pt-4" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Max Payload</div>
+                          <div className="font-mono text-sm font-semibold mt-0.5 tabular-nums">{formatNumber(v.maxLoadCapacity)} kg</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Odometer</div>
+                          <div className="font-mono text-sm font-semibold mt-0.5 tabular-nums">{formatNumber(v.odometer)} km</div>
+                        </div>
+                        {isFinancialRole && (
+                          <>
+                            <div>
+                              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Op. Cost</div>
+                              <div className="font-mono text-sm font-semibold mt-0.5 tabular-nums">{formatCurrency(v.total_operational_cost)}</div>
                             </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "finance" && (
-            <div className="space-y-6 animate-fade-in">
-              {/* Finance Sub-Tab Bar */}
-              <div className="flex gap-4 border-b border-[var(--border-subtle)] pb-4">
-                {[
-                  { id: "fuel", label: "Fuel Logs", count: fuelLogs.length },
-                  { id: "expenses", label: "Other Expenses", count: expenses.length },
-                  { id: "analytics", label: "Financial Analytics" }
-                ].map(subTab => (
-                  <button
-                    key={subTab.id}
-                    onClick={() => setFinanceSubTab(subTab.id)}
-                    style={{
-                      padding: "8px 16px",
-                      borderRadius: "8px",
-                      fontSize: "13px",
-                      fontWeight: 600,
-                      background: financeSubTab === subTab.id ? "var(--bg-elevated)" : "transparent",
-                      color: financeSubTab === subTab.id ? "var(--text-primary)" : "var(--text-muted)",
-                      border: "1px solid",
-                      borderColor: financeSubTab === subTab.id ? "var(--border-strong)" : "transparent",
-                      cursor: "pointer",
-                      transition: "all 0.2s"
-                    }}
-                  >
-                    {subTab.label}
-                    {subTab.count !== undefined && (
-                      <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)]">
-                        {subTab.count}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-
-              {/* Finance Sub-Tab Content */}
-              {financeSubTab === "fuel" && (
-                <div className="space-y-4">
-                  {/* Actions Header */}
-                  <div className="flex justify-between items-center">
-                    <h3 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>Fuel Consumption Directory</h3>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleExportCSV(fuelLogs, "fuel_logs.csv")}
-                        className="btn-secondary"
-                        style={{
-                          display: "flex", alignItems: "center", gap: "6px",
-                          padding: "7px 14px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
-                          background: "var(--bg-elevated)", color: "var(--text-secondary)",
-                          border: "1px solid var(--border-default)", cursor: "pointer"
-                        }}
-                      >
-                        Export CSV
-                      </button>
-                      <button
-                        onClick={() => setShowFuelModal(true)}
-                        className="btn-primary"
-                        style={{
-                          display: "flex", alignItems: "center", gap: "6px",
-                          padding: "7px 16px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
-                          background: "linear-gradient(135deg, #1d4ed8, #2563eb)", color: "#fff",
-                          border: "none", cursor: "pointer"
-                        }}
-                      >
-                        Log Fuel
-                      </button>
+                            <div>
+                              <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Asset ROI</div>
+                              <div
+                                className="font-mono text-sm font-bold mt-0.5 tabular-nums"
+                                style={{ color: (v.roi || 0) >= 0 ? "var(--status-success)" : "var(--status-danger)" }}
+                              >
+                                {(v.roi || 0) >= 0 ? "+" : ""}
+                                {(v.roi || 0).toFixed(1)}%
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Fuel Logs Table */}
-                  <div className="enterprise-card" style={{ borderRadius: "12px", overflow: "hidden" }}>
-                    <table className="w-full text-left">
+                  ))}
+                </div>
+              ) : (
+                <div className="ops-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                       <thead>
                         <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-                          {["Date", "Vehicle", "Liters", "Cost", "Price/L", "Trip Reference"].map(h => (
-                            <th key={h} className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{h}</th>
+                          {["Plate", "Model", "Type", "Corridor", "Payload", "Odometer", ...(isFinancialRole ? ["Op. Cost", "ROI"] : []), "Status"].map((h) => (
+                            <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                              {h}
+                            </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {fuelLogs.length === 0 ? (
+                        {filteredVehicles.map((v) => (
+                          <tr key={v.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                            <td className="px-4 py-3.5"><span className="plate-chip">{v.registrationNumber}</span></td>
+                            <td className="px-4 py-3.5 text-xs font-bold">{v.name}</td>
+                            <td className="px-4 py-3.5 font-mono text-xs uppercase" style={{ color: "var(--text-muted)" }}>{v.vehicleType}</td>
+                            <td className="px-4 py-3.5 text-xs" style={{ color: "var(--text-secondary)" }}>{v.region || "—"}</td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums">{formatNumber(v.maxLoadCapacity)} kg</td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums">{formatNumber(v.odometer)} km</td>
+                            {isFinancialRole && (
+                              <>
+                                <td className="px-4 py-3.5 font-mono text-xs tabular-nums">{formatCurrency(v.total_operational_cost)}</td>
+                                <td className="px-4 py-3.5 font-mono text-xs font-bold tabular-nums" style={{ color: (v.roi || 0) >= 0 ? "var(--status-success)" : "var(--status-danger)" }}>
+                                  {(v.roi || 0).toFixed(1)}%
+                                </td>
+                              </>
+                            )}
+                            <td className="px-4 py-3.5"><StatusBadge status={v.status} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ============================================================
+              TAB 3: DRIVERS & SAFETY
+              ============================================================ */}
+          {activeTab === "drivers" && (
+            <div className="space-y-5 animate-fade-in">
+              <div className="ops-card p-4 flex flex-wrap gap-3 items-center">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search driver name or license number..."
+                  style={{ ...inputStyle, flex: 1, minWidth: "220px", marginTop: 0 }}
+                />
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "190px", marginTop: 0 }}>
+                  <option value="all">All Drivers ({drivers.length})</option>
+                  <option value="available">Available</option>
+                  <option value="on_trip">On Route</option>
+                  <option value="off_duty">Off Duty</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="expiring">Expiring License (&le;15d)</option>
+                </select>
+              </div>
+
+              <div className="ops-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
+                        {[
+                          "Driver",
+                          "License ID",
+                          "Class",
+                          "License Expiry",
+                          "Contact",
+                          ...(currentUser.role !== "driver" && currentUser.role !== "dispatcher" ? ["Safety Score"] : []),
+                          "Status",
+                          ...(currentUser.role === "manager" ? [""] : []),
+                        ].map((h, i) => (
+                          <th key={i} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDrivers.map((d) => {
+                        const daysLeft = daysUntil(d.licenseExpiryDate);
+                        const isExpired = daysLeft < 0;
+                        const isExpiringSoon = daysLeft >= 0 && daysLeft <= 15;
+                        return (
+                          <tr key={d.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className="w-7 h-7 rounded-full flex items-center justify-center font-mono text-[11px] font-bold shrink-0"
+                                  style={{ background: "var(--bg-elevated)", color: "var(--text-primary)", border: "1px solid var(--border-default)" }}
+                                >
+                                  {getInitials(d.name)}
+                                </div>
+                                <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                                  {d.name}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                              {d.licenseNumber}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                              {d.licenseCategory || "Standard"}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono" style={{ color: isExpired || isExpiringSoon ? "var(--status-danger)" : "var(--text-secondary)" }}>
+                                  {new Date(d.licenseExpiryDate).toLocaleDateString()}
+                                </span>
+                                {(isExpired || isExpiringSoon) && (
+                                  <span
+                                    className="font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold"
+                                    style={{
+                                      background: isExpired ? "rgba(190,18,60,0.1)" : "rgba(180,83,9,0.1)",
+                                      color: isExpired ? "var(--status-danger)" : "var(--status-warning)",
+                                    }}
+                                  >
+                                    {isExpired ? "EXPIRED" : `${daysLeft}d left`}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                              {d.contactNumber || "—"}
+                            </td>
+                            {currentUser.role !== "driver" && currentUser.role !== "dispatcher" && (
+                              <td className="px-4 py-3.5">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="font-mono text-xs font-bold tabular-nums w-11"
+                                    style={{
+                                      color:
+                                        d.safetyScore >= 85
+                                          ? "var(--status-success)"
+                                          : d.safetyScore >= 65
+                                          ? "var(--status-warning)"
+                                          : "var(--status-danger)",
+                                    }}
+                                  >
+                                    {d.safetyScore}%
+                                  </span>
+                                  <div className="w-16 h-1.5 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
+                                    <div
+                                      className="h-full rounded-full"
+                                      style={{
+                                        width: `${d.safetyScore}%`,
+                                        background:
+                                          d.safetyScore >= 85
+                                            ? "#0f766e"
+                                            : d.safetyScore >= 65
+                                            ? "#b45309"
+                                            : "#be123c",
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              </td>
+                            )}
+                            <td className="px-4 py-3.5"><StatusBadge status={d.status} /></td>
+                            {currentUser.role === "manager" && (
+                              <td className="px-4 py-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDriver(d.id)}
+                                  style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}
+                                >
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================
+              TAB 4: TRIPS & DISPATCH BOARD
+              ============================================================ */}
+          {activeTab === "trips" && (
+            <div className="space-y-5 animate-fade-in">
+              <div className="ops-card p-4 flex flex-wrap gap-3 items-center justify-between">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "all", label: "All", count: trips.length },
+                    { id: "draft", label: "Draft", count: trips.filter((t) => t.state === "draft").length },
+                    { id: "dispatched", label: "Dispatched", count: trips.filter((t) => t.state === "dispatched").length },
+                    { id: "completed", label: "Completed", count: trips.filter((t) => t.state === "completed").length },
+                    { id: "cancelled", label: "Cancelled", count: trips.filter((t) => t.state === "cancelled").length },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.id)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                      style={{
+                        background: statusFilter === tab.id ? "var(--bg-elevated)" : "transparent",
+                        color: statusFilter === tab.id ? "var(--text-primary)" : "var(--text-muted)",
+                        border: statusFilter === tab.id ? "1px solid var(--border-default)" : "1px solid transparent",
+                      }}
+                    >
+                      {tab.label}
+                      <span className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                        {tab.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search trip ID, route, vehicle, or driver..."
+                  style={{ ...inputStyle, width: "280px", maxWidth: "100%", marginTop: 0 }}
+                />
+              </div>
+
+              <div className="ops-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
+                        {["Trip ID", "Origin → Destination", "Vehicle", "Driver", "Cargo", "Distance", "Economy", "Status", "Actions"].map((h) => (
+                          <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredTrips.map((trip) => {
+                        const economy =
+                          trip.state === "completed" && trip.actualDistance && trip.fuelConsumed
+                            ? (trip.actualDistance / trip.fuelConsumed).toFixed(2)
+                            : null;
+                        return (
+                          <tr key={trip.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                            <td className="px-4 py-3.5 font-mono text-xs font-bold whitespace-nowrap">{trip.name}</td>
+                            <td className="px-4 py-3.5 text-xs">
+                              <div className="font-medium" style={{ color: "var(--text-primary)" }}>{trip.source}</div>
+                              <div style={{ color: "var(--text-muted)" }}>→ {trip.destination}</div>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs">
+                              <div className="font-medium" style={{ color: "var(--text-secondary)" }}>{trip.vehicle?.name || "—"}</div>
+                              {trip.vehicle?.registrationNumber && (
+                                <div className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>{trip.vehicle.registrationNumber}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs" style={{ color: "var(--text-secondary)" }}>{trip.driver?.name || "—"}</td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums">{formatNumber(trip.cargoWeight)} kg</td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums">
+                              {trip.actualDistance ? `${trip.actualDistance} km` : `${trip.plannedDistance} km`}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs tabular-nums" style={{ color: economy ? "var(--status-success)" : "var(--text-muted)" }}>
+                              {economy ? `${economy} km/L` : "—"}
+                            </td>
+                            <td className="px-4 py-3.5"><StatusBadge status={trip.state} /></td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-1.5">
+                                {trip.state === "draft" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDispatchTrip(trip.id)}
+                                    className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
+                                    style={{ background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-border)" }}
+                                  >
+                                    Dispatch
+                                  </button>
+                                )}
+                                {trip.state === "dispatched" && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedTrip(trip);
+                                      setCompletionForm({ actualDistance: String(trip.plannedDistance || ""), fuelConsumed: "" });
+                                      setShowCompleteModal(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
+                                    style={{ background: "rgba(15, 118, 110, 0.1)", color: "var(--status-success)", border: "1px solid rgba(15, 118, 110, 0.25)" }}
+                                  >
+                                    Complete
+                                  </button>
+                                )}
+                                {(trip.state === "draft" || trip.state === "dispatched") && currentUser.role !== "safety" && currentUser.role !== "analyst" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelTrip(trip.id)}
+                                    className="px-2 py-1 rounded text-[11px] font-medium cursor-pointer"
+                                    style={{ background: "var(--bg-elevated)", color: "var(--text-muted)", border: "1px solid var(--border-default)" }}
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================
+              TAB 5: MAINTENANCE SHOP
+              ============================================================ */}
+          {activeTab === "maintenance" && (
+            <div className="space-y-5 animate-fade-in">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="ops-card p-5">
+                  <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>Active Work Orders</div>
+                  <div className="text-2xl font-extrabold mt-2 tabular-nums" style={{ color: "var(--status-warning)" }}>
+                    {openMaintOrders.length}
+                  </div>
+                </div>
+                <div className="ops-card p-5">
+                  <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>Open Repair Commitments</div>
+                  <div className="text-2xl font-extrabold mt-2 tabular-nums font-mono" style={{ color: "var(--text-primary)" }}>
+                    {formatCurrency(openMaintCost)}
+                  </div>
+                </div>
+                <div className="ops-card p-5">
+                  <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>Total Historical Service Spend</div>
+                  <div className="text-2xl font-extrabold mt-2 tabular-nums font-mono" style={{ color: "var(--text-primary)" }}>
+                    {formatCurrency(maintenanceLogs.reduce((s, m) => s + (m.cost || 0), 0))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="ops-card p-4 flex flex-wrap gap-3 items-center">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search service type, vehicle, or registration plate..."
+                  style={{ ...inputStyle, flex: 1, minWidth: "220px", marginTop: 0 }}
+                />
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: "160px", marginTop: 0 }}>
+                  <option value="all">All Orders</option>
+                  <option value="active">Open Orders</option>
+                  <option value="closed">Closed History</option>
+                </select>
+              </div>
+
+              <div className="ops-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
+                        {["Date", "Vehicle", "Work Order & Scope", "Cost", "Status", ...(isFinancialRole ? ["Action"] : [])].map((h) => (
+                          <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredMaintenance.map((m) => (
+                        <tr key={m.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <td className="px-4 py-3.5 font-mono text-xs whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+                            {new Date(m.date).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs">
+                            <div className="font-bold">{m.vehicle?.name || "—"}</div>
+                            {m.vehicle?.registrationNumber && (
+                              <span className="plate-chip mt-1">{m.vehicle.registrationNumber}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs max-w-md">
+                            <div className="font-semibold" style={{ color: "var(--text-primary)" }}>{m.maintenanceType}</div>
+                            {m.notes && <div className="mt-0.5" style={{ color: "var(--text-muted)" }}>{m.notes}</div>}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-xs font-bold tabular-nums">
+                            {formatCurrency(m.cost)}
+                          </td>
+                          <td className="px-4 py-3.5"><StatusBadge status={m.status} /></td>
+                          {isFinancialRole && (
+                            <td className="px-4 py-3.5">
+                              {m.status === "active" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCloseMaintenance(m.id)}
+                                  className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
+                                  style={{ background: "rgba(15, 118, 110, 0.1)", color: "var(--status-success)", border: "1px solid rgba(15, 118, 110, 0.25)" }}
+                                >
+                                  Close & Release
+                                </button>
+                              ) : (
+                                <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>Completed</span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================
+              TAB 6: FINANCE & COST LEDGER
+              ============================================================ */}
+          {activeTab === "finance" && (
+            <div className="space-y-6 animate-fade-in">
+              {/* Sub-navigation + Vehicle Filter */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                <div className="flex gap-2">
+                  {[
+                    { id: "fuel", label: "Fuel Logs", count: fuelLogs.length },
+                    { id: "expenses", label: "Tolls & Expenses", count: expenses.length },
+                    { id: "analytics", label: "Unit Economics" },
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setFinanceSubTab(sub.id)}
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer"
+                      style={{
+                        background: financeSubTab === sub.id ? "var(--bg-surface)" : "transparent",
+                        color: financeSubTab === sub.id ? "var(--text-primary)" : "var(--text-muted)",
+                        border: financeSubTab === sub.id ? "1px solid var(--border-default)" : "1px solid transparent",
+                      }}
+                    >
+                      {sub.label}
+                      {sub.count !== undefined && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded" style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)" }}>
+                          {sub.count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                {financeSubTab !== "analytics" && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={financeVehicleFilter}
+                      onChange={(e) => setFinanceVehicleFilter(e.target.value)}
+                      style={{ ...inputStyle, width: "210px", marginTop: 0 }}
+                    >
+                      <option value="all">All Vehicles</option>
+                      {vehicles.map((v) => (
+                        <option key={v.id} value={String(v.id)}>
+                          {v.name} ({v.registrationNumber})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleExportCSV(
+                          financeSubTab === "fuel" ? filteredFuelLogs : filteredExpenses,
+                          financeSubTab === "fuel" ? "transitops_fuel.csv" : "transitops_expenses.csv"
+                        )
+                      }
+                      className="px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                      style={{
+                        background: "var(--bg-surface)",
+                        color: "var(--text-secondary)",
+                        border: "1px solid var(--border-default)",
+                      }}
+                    >
+                      Export CSV
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {financeSubTab === "fuel" && (
+                <div className="ops-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
+                          {["Date", "Vehicle", "Volume", "Total Cost", "Rate / L", "Trip Reference"].map((h) => (
+                            <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                              {h}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredFuelLogs.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-5 py-8 text-center text-sm" style={{ color: "var(--text-muted)" }}>
-                              No fuel logs recorded yet.
+                            <td colSpan={6} className="px-4 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                              No fuel records match this filter.
                             </td>
                           </tr>
                         ) : (
-                          fuelLogs.map((log: any) => (
+                          filteredFuelLogs.map((log) => (
                             <tr key={log.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                              <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{new Date(log.date).toLocaleDateString()}</td>
-                              <td className="px-5 py-4 text-sm font-semibold" style={{ color: "var(--text-primary)" }}>{log.vehicle?.name || "N/A"}</td>
-                              <td className="px-5 py-4 text-sm font-mono" style={{ color: "var(--text-secondary)" }}>{log.liters} L</td>
-                              <td className="px-5 py-4 text-sm font-mono font-semibold" style={{ color: "var(--text-primary)" }}>${log.cost.toFixed(2)}</td>
-                              <td className="px-5 py-4 text-sm font-mono" style={{ color: "var(--text-muted)" }}>${(log.cost / log.liters).toFixed(2)}</td>
-                              <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>
+                              <td className="px-4 py-3.5 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                                {new Date(log.date).toLocaleDateString()}
+                              </td>
+                              <td className="px-4 py-3.5 text-xs">
+                                <span className="font-bold">{log.vehicle?.name || "—"}</span>
+                                {log.vehicle?.registrationNumber && (
+                                  <span className="ml-2 plate-chip">{log.vehicle.registrationNumber}</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5 font-mono text-xs tabular-nums">{log.liters.toFixed(1)} L</td>
+                              <td className="px-4 py-3.5 font-mono text-xs font-bold tabular-nums">{formatCurrency(log.cost)}</td>
+                              <td className="px-4 py-3.5 font-mono text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                                {formatCurrency(log.cost / (log.liters || 1))}
+                              </td>
+                              <td className="px-4 py-3.5 text-xs">
                                 {log.trip ? (
-                                  <span className="font-mono text-xs px-2 py-1 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-accent)]">
-                                    {log.trip.reference}
-                                  </span>
+                                  <span className="plate-chip">{log.trip.name}</span>
                                 ) : (
-                                  <span className="text-xs italic" style={{ color: "var(--text-muted)" }}>Manual Entry</span>
+                                  <span style={{ color: "var(--text-muted)" }}>Depot Refill</span>
                                 )}
                               </td>
                             </tr>
@@ -1544,62 +2334,43 @@ export default function Home() {
               )}
 
               {financeSubTab === "expenses" && (
-                <div className="space-y-4">
-                  {/* Actions Header */}
-                  <div className="flex justify-between items-center">
-                    <h3 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>Operational Expense Directory</h3>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleExportCSV(expenses, "expenses.csv")}
-                        className="btn-secondary"
-                        style={{
-                          display: "flex", alignItems: "center", gap: "6px",
-                          padding: "7px 14px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
-                          background: "var(--bg-elevated)", color: "var(--text-secondary)",
-                          border: "1px solid var(--border-default)", cursor: "pointer"
-                        }}
-                      >
-                        Export CSV
-                      </button>
-                      <button
-                        onClick={() => setShowExpenseModal(true)}
-                        className="btn-primary"
-                        style={{
-                          display: "flex", alignItems: "center", gap: "6px",
-                          padding: "7px 16px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
-                          background: "linear-gradient(135deg, #1d4ed8, #2563eb)", color: "#fff",
-                          border: "none", cursor: "pointer"
-                        }}
-                      >
-                        Log Expense
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Expenses Table */}
-                  <div className="enterprise-card" style={{ borderRadius: "12px", overflow: "hidden" }}>
-                    <table className="w-full text-left">
+                <div className="ops-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                       <thead>
                         <tr style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-                          {["Date", "Vehicle", "Expense Type", "Amount"].map(h => (
-                            <th key={h} className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{h}</th>
+                          {["Date", "Vehicle", "Category", "Amount"].map((h) => (
+                            <th key={h} className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                              {h}
+                            </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {expenses.length === 0 ? (
+                        {filteredExpenses.length === 0 ? (
                           <tr>
-                            <td colSpan={4} className="px-5 py-8 text-center text-sm" style={{ color: "var(--text-muted)" }}>
-                              No additional expenses recorded yet.
+                            <td colSpan={4} className="px-4 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                              No expense entries match this filter.
                             </td>
                           </tr>
                         ) : (
-                          expenses.map((exp: any) => (
+                          filteredExpenses.map((exp) => (
                             <tr key={exp.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                              <td className="px-5 py-4 text-sm" style={{ color: "var(--text-secondary)" }}>{new Date(exp.date).toLocaleDateString()}</td>
-                              <td className="px-5 py-4 text-sm font-semibold" style={{ color: "var(--text-primary)" }}>{exp.vehicle?.name || "N/A"}</td>
-                              <td className="px-5 py-4 text-sm capitalize" style={{ color: "var(--text-secondary)" }}>{exp.expenseType}</td>
-                              <td className="px-5 py-4 text-sm font-mono font-semibold" style={{ color: "var(--text-primary)" }}>${exp.amount.toFixed(2)}</td>
+                              <td className="px-4 py-3.5 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                                {new Date(exp.date).toLocaleDateString()}
+                              </td>
+                              <td className="px-4 py-3.5 text-xs">
+                                <span className="font-bold">{exp.vehicle?.name || "—"}</span>
+                                {exp.vehicle?.registrationNumber && (
+                                  <span className="ml-2 plate-chip">{exp.vehicle.registrationNumber}</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <span className="font-mono text-[11px] uppercase px-2 py-0.5 rounded" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}>
+                                  {exp.expenseType}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3.5 font-mono text-xs font-bold tabular-nums">{formatCurrency(exp.amount)}</td>
                             </tr>
                           ))
                         )}
@@ -1611,101 +2382,121 @@ export default function Home() {
 
               {financeSubTab === "analytics" && (
                 <div className="space-y-6">
-                  {/* Analytics KPI cards */}
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                     {[
                       {
-                        label: "Total Fuel Cost",
-                        val: `$${fuelLogs.reduce((sum: number, log: any) => sum + log.cost, 0).toFixed(2)}`,
-                        color: "#60a5fa"
+                        label: "Total Fuel Spend",
+                        val: formatCurrency(fuelLogs.reduce((s, l) => s + l.cost, 0)),
+                        sub: `${fuelLogs.reduce((s, l) => s + l.liters, 0).toFixed(1)} L consumed`,
                       },
                       {
-                        label: "Other Expenses",
-                        val: `$${expenses.reduce((sum: number, exp: any) => sum + exp.amount, 0).toFixed(2)}`,
-                        color: "#fbbf24"
+                        label: "Tolls, Insurance & Other",
+                        val: formatCurrency(expenses.reduce((s, e) => s + e.amount, 0)),
+                        sub: `${expenses.length} recorded receipts`,
                       },
                       {
-                        label: "Avg Fuel Efficiency",
-                        val: (() => {
-                          const completed = trips.filter((t: any) => t.state === "completed" && t.actualDistance && t.fuelConsumed);
-                          if (completed.length === 0) return "N/A";
-                          const totalDist = completed.reduce((sum: number, t: any) => sum + t.actualDistance, 0);
-                          const totalFuel = completed.reduce((sum: number, t: any) => sum + t.fuelConsumed, 0);
-                          return `${(totalDist / totalFuel).toFixed(2)} km/L`;
-                        })(),
-                        color: "#10b981"
+                        label: "Avg Fleet Economy",
+                        val: avgFleetEfficiency ? `${avgFleetEfficiency.toFixed(2)} km/L` : "N/A",
+                        sub: "Across completed corridors",
                       },
                       {
-                        label: "Average Vehicle ROI",
-                        val: `${(vehicles.reduce((sum: number, v: any) => sum + (v.roi || 0), 0) / (vehicles.length || 1)).toFixed(1)}%`,
-                        color: "#a78bfa"
-                      }
-                    ].map(card => (
-                      <div key={card.label} className="enterprise-card" style={{ padding: "20px" }}>
-                        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: card.color }} />
-                        <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>{card.label}</div>
-                        <div className="text-2xl font-bold mt-2" style={{ color: card.color }}>{card.val}</div>
+                        label: "Portfolio Vehicle ROI",
+                        val: `${(
+                          vehicles.reduce((s, v) => s + (v.roi || 0), 0) /
+                          (vehicles.length || 1)
+                        ).toFixed(1)}%`,
+                        sub: "Net revenue vs acquisition",
+                      },
+                    ].map((card) => (
+                      <div key={card.label} className="ops-card p-5">
+                        <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>{card.label}</div>
+                        <div className="text-2xl font-extrabold mt-2 font-mono tabular-nums" style={{ color: "var(--text-primary)" }}>{card.val}</div>
+                        <div className="text-xs mt-1.5" style={{ color: "var(--text-muted)" }}>{card.sub}</div>
                       </div>
                     ))}
                   </div>
 
-                  {/* SVG Analytics Charts */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Cost Breakdown Chart */}
-                    <div className="enterprise-card" style={{ padding: "24px" }}>
-                      <h3 className="text-sm font-semibold mb-6" style={{ color: "var(--text-primary)" }}>Cost Breakdown per Vehicle</h3>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    <div className="ops-card p-6">
+                      <div className="flex items-center justify-between mb-5">
+                        <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                          Expense Breakdown by Unit
+                        </h3>
+                        <div className="flex items-center gap-3 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#1d4ed8" }} />Fuel</span>
+                          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#b45309" }} />Maint.</span>
+                          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm" style={{ background: "#64748b" }} />Other</span>
+                        </div>
+                      </div>
                       <div className="space-y-4">
-                        {vehicles.slice(0, 5).map((v: any) => {
-                          const fuelCost = fuelLogs.filter((l: any) => l.vehicleId === v.id).reduce((s: number, l: any) => s + l.cost, 0);
-                          const otherCost = expenses.filter((e: any) => e.vehicleId === v.id).reduce((s: number, e: any) => s + e.amount, 0);
-                          const mainCost = v.total_operational_cost ? Math.max(0, v.total_operational_cost - fuelCost - otherCost) : 0;
-                          
-                          const total = (fuelCost + otherCost + mainCost) || 1;
-                          const fuelPct = (fuelCost / total) * 100;
-                          const otherPct = (otherCost / total) * 100;
-                          const mainPct = (mainCost / total) * 100;
-                          
-                          return (
-                            <div key={v.id} className="space-y-1.5">
-                              <div className="flex justify-between text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-                                <span>{v.name}</span>
-                                <span className="font-mono text-[var(--text-primary)]">${total.toFixed(2)}</span>
+                        {[...vehicles]
+                          .sort((a, b) => (b.total_operational_cost || 0) - (a.total_operational_cost || 0))
+                          .slice(0, 6)
+                          .map((v) => {
+                            const fuel = v.total_fuel_cost || 0;
+                            const maint = v.total_maintenance_cost || 0;
+                            const other = v.total_other_cost || 0;
+                            const total = v.total_operational_cost || 0;
+                            const safeTotal = total || 1;
+                            return (
+                              <div key={v.id} className="space-y-1.5">
+                                <div className="flex justify-between text-xs">
+                                  <span className="font-semibold">{v.name}</span>
+                                  <span className="font-mono font-bold tabular-nums">{formatCurrency(total)}</span>
+                                </div>
+                                <div className="w-full h-2.5 rounded overflow-hidden flex" style={{ background: "var(--bg-elevated)" }}>
+                                  <div style={{ width: `${(fuel / safeTotal) * 100}%`, background: "#1d4ed8" }} />
+                                  <div style={{ width: `${(maint / safeTotal) * 100}%`, background: "#b45309" }} />
+                                  <div style={{ width: `${(other / safeTotal) * 100}%`, background: "#64748b" }} />
+                                </div>
                               </div>
-                              <div className="w-full h-3 rounded-full overflow-hidden flex" style={{ background: "var(--bg-elevated)" }}>
-                                <div style={{ width: `${fuelPct}%`, background: "#3b82f6" }} title={`Fuel: $${fuelCost.toFixed(2)}`} />
-                                <div style={{ width: `${mainPct}%`, background: "#10b981" }} title={`Maintenance: $${mainCost.toFixed(2)}`} />
-                                <div style={{ width: `${otherPct}%`, background: "#fbbf24" }} title={`Other: $${otherCost.toFixed(2)}`} />
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
                     </div>
 
-                    {/* Fuel Efficiency Chart */}
-                    <div className="enterprise-card" style={{ padding: "24px" }}>
-                      <h3 className="text-sm font-semibold mb-6" style={{ color: "var(--text-primary)" }}>Vehicle Fuel Efficiency (km/L)</h3>
+                    <div className="ops-card p-6">
+                      <h3 className="text-sm font-bold mb-5" style={{ color: "var(--text-primary)" }}>
+                        Measured Fuel Efficiency (km/L)
+                      </h3>
                       <div className="space-y-4">
-                        {vehicles.slice(0, 5).map((v: any) => {
-                          const vehTrips = trips.filter((t: any) => t.vehicle?.id === v.id && t.state === "completed" && t.actualDistance && t.fuelConsumed);
-                          const dist = vehTrips.reduce((s: number, t: any) => s + t.actualDistance, 0);
-                          const fuel = vehTrips.reduce((s: number, t: any) => s + t.fuelConsumed, 0);
-                          const efficiency = fuel > 0 ? dist / fuel : 0;
-                          const maxEff = 15; // Max scale value for visualization
-                          const pct = Math.min(100, (efficiency / maxEff) * 100);
-                          
-                          return (
-                            <div key={v.id} className="space-y-1.5">
-                              <div className="flex justify-between text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-                                <span>{v.name}</span>
-                                <span className="font-mono" style={{ color: "#10b981" }}>{efficiency > 0 ? `${efficiency.toFixed(1)} km/L` : "No completed trips"}</span>
+                        {vehicles
+                          .filter((v) =>
+                            trips.some(
+                              (t) =>
+                                t.vehicle?.id === v.id &&
+                                t.state === "completed" &&
+                                t.actualDistance &&
+                                t.fuelConsumed
+                            )
+                          )
+                          .slice(0, 6)
+                          .map((v) => {
+                            const vehTrips = trips.filter(
+                              (t) =>
+                                t.vehicle?.id === v.id &&
+                                t.state === "completed" &&
+                                t.actualDistance &&
+                                t.fuelConsumed
+                            );
+                            const dist = vehTrips.reduce((s, t) => s + t.actualDistance, 0);
+                            const fuel = vehTrips.reduce((s, t) => s + t.fuelConsumed, 0);
+                            const eff = fuel > 0 ? dist / fuel : 0;
+                            const pct = Math.min(100, (eff / 15) * 100);
+                            return (
+                              <div key={v.id} className="space-y-1.5">
+                                <div className="flex justify-between text-xs">
+                                  <span className="font-semibold">{v.name}</span>
+                                  <span className="font-mono font-bold tabular-nums" style={{ color: "var(--status-success)" }}>
+                                    {eff.toFixed(2)} km/L
+                                  </span>
+                                </div>
+                                <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
+                                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: "#0f766e" }} />
+                                </div>
                               </div>
-                              <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "var(--bg-elevated)" }}>
-                                <div className="h-full rounded-full" style={{ width: `${pct}%`, background: "linear-gradient(90deg, #10b981, #34d399)" }} />
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
                     </div>
                   </div>
@@ -1713,252 +2504,341 @@ export default function Home() {
               )}
             </div>
           )}
-
         </div>
       </main>
 
       {/* ============================================================
           MODALS
           ============================================================ */}
-      {/* Modal overlay + card shared styles */}
       {[
         {
           show: showVehicleModal,
-          title: "Register New Fleet Vehicle",
+          title: "Register Fleet Vehicle",
           onClose: () => setShowVehicleModal(false),
           onSubmit: handleCreateVehicle,
-          submitLabel: "Register Vehicle",
-          submitColor: "#2563eb",
+          submitLabel: "Save Vehicle",
           body: (
             <div className="grid grid-cols-2 gap-4">
               <div className="col-span-2">
                 <label style={labelStyle}>Vehicle Name / Model</label>
-                <input type="text" required value={vehicleForm.name} onChange={e => setVehicleForm({ ...vehicleForm, name: e.target.value })} placeholder="e.g. Ford Transit L2H2" style={inputStyle} />
+                <input type="text" required value={vehicleForm.name} onChange={(e) => setVehicleForm({ ...vehicleForm, name: e.target.value })} placeholder="e.g. Tata Prima 5530.S" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Registration Number</label>
-                <input type="text" required value={vehicleForm.registrationNumber} onChange={e => setVehicleForm({ ...vehicleForm, registrationNumber: e.target.value })} placeholder="e.g. MH-12-TR-9999" style={inputStyle} />
+                <input type="text" required value={vehicleForm.registrationNumber} onChange={(e) => setVehicleForm({ ...vehicleForm, registrationNumber: e.target.value })} placeholder="e.g. MH-12-TR-9999" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Vehicle Type</label>
-                <select value={vehicleForm.vehicleType} onChange={e => setVehicleForm({ ...vehicleForm, vehicleType: e.target.value })} style={inputStyle}>
-                  <option value="van">Van</option><option value="truck">Truck</option><option value="bike">Bike</option><option value="other">Other</option>
+                <select value={vehicleForm.vehicleType} onChange={(e) => setVehicleForm({ ...vehicleForm, vehicleType: e.target.value })} style={inputStyle}>
+                  <option value="van">Van</option>
+                  <option value="truck">Truck</option>
+                  <option value="bike">Cargo EV / Bike</option>
+                  <option value="other">Other</option>
                 </select>
               </div>
               <div>
-                <label style={labelStyle}>Max Load Capacity (kg)</label>
-                <input type="number" required value={vehicleForm.maxLoadCapacity} onChange={e => setVehicleForm({ ...vehicleForm, maxLoadCapacity: e.target.value })} placeholder="e.g. 3500" style={inputStyle} />
+                <label style={labelStyle}>Max Payload (kg)</label>
+                <input type="number" required value={vehicleForm.maxLoadCapacity} onChange={(e) => setVehicleForm({ ...vehicleForm, maxLoadCapacity: e.target.value })} placeholder="3500" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Odometer (km)</label>
-                <input type="number" value={vehicleForm.odometer} onChange={e => setVehicleForm({ ...vehicleForm, odometer: e.target.value })} placeholder="0" style={inputStyle} />
+                <input type="number" value={vehicleForm.odometer} onChange={(e) => setVehicleForm({ ...vehicleForm, odometer: e.target.value })} style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Acquisition Cost ($)</label>
-                <input type="number" value={vehicleForm.acquisitionCost} onChange={e => setVehicleForm({ ...vehicleForm, acquisitionCost: e.target.value })} placeholder="0" style={inputStyle} />
+                <input type="number" value={vehicleForm.acquisitionCost} onChange={(e) => setVehicleForm({ ...vehicleForm, acquisitionCost: e.target.value })} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Region</label>
-                <input type="text" value={vehicleForm.region} onChange={e => setVehicleForm({ ...vehicleForm, region: e.target.value })} placeholder="e.g. North Region" style={inputStyle} />
+                <label style={labelStyle}>Corridor / Region</label>
+                <input type="text" value={vehicleForm.region} onChange={(e) => setVehicleForm({ ...vehicleForm, region: e.target.value })} placeholder="West Corridor" style={inputStyle} />
               </div>
             </div>
           ),
         },
         {
           show: showDriverModal,
-          title: "Register New Driver Profile",
+          title: "Register Driver Profile",
           onClose: () => setShowDriverModal(false),
           onSubmit: handleCreateDriver,
           submitLabel: "Add Driver",
-          submitColor: "#2563eb",
           body: (
             <div className="grid grid-cols-2 gap-4">
               <div className="col-span-2">
-                <label style={labelStyle}>Driver's Name</label>
-                <input type="text" required value={driverForm.name} onChange={e => setDriverForm({ ...driverForm, name: e.target.value })} placeholder="e.g. John Miller" style={inputStyle} />
+                <label style={labelStyle}>Full Name</label>
+                <input type="text" required value={driverForm.name} onChange={(e) => setDriverForm({ ...driverForm, name: e.target.value })} placeholder="e.g. Rohan Deshmukh" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>License Number</label>
-                <input type="text" required value={driverForm.licenseNumber} onChange={e => setDriverForm({ ...driverForm, licenseNumber: e.target.value })} placeholder="e.g. DL-1420190009" style={inputStyle} />
+                <input type="text" required value={driverForm.licenseNumber} onChange={(e) => setDriverForm({ ...driverForm, licenseNumber: e.target.value })} placeholder="MH-1420200118" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>License Category</label>
-                <input type="text" value={driverForm.licenseCategory} onChange={e => setDriverForm({ ...driverForm, licenseCategory: e.target.value })} placeholder="e.g. Heavy Commercial" style={inputStyle} />
+                <label style={labelStyle}>License Class</label>
+                <input type="text" value={driverForm.licenseCategory} onChange={(e) => setDriverForm({ ...driverForm, licenseCategory: e.target.value })} placeholder="Heavy Commercial (HCV)" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>License Expiry Date</label>
-                <input type="date" required value={driverForm.licenseExpiryDate} onChange={e => setDriverForm({ ...driverForm, licenseExpiryDate: e.target.value })} style={inputStyle} />
+                <input type="date" required value={driverForm.licenseExpiryDate} onChange={(e) => setDriverForm({ ...driverForm, licenseExpiryDate: e.target.value })} style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Contact Number</label>
-                <input type="text" value={driverForm.contactNumber} onChange={e => setDriverForm({ ...driverForm, contactNumber: e.target.value })} placeholder="+91 98765 43210" style={inputStyle} />
+                <input type="text" value={driverForm.contactNumber} onChange={(e) => setDriverForm({ ...driverForm, contactNumber: e.target.value })} placeholder="+91 98765 43210" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Safety Score (0–100)</label>
-                <input type="number" value={driverForm.safetyScore} onChange={e => setDriverForm({ ...driverForm, safetyScore: e.target.value })} placeholder="100" style={inputStyle} />
+                <input type="number" value={driverForm.safetyScore} onChange={(e) => setDriverForm({ ...driverForm, safetyScore: e.target.value })} style={inputStyle} />
               </div>
             </div>
           ),
         },
         {
           show: showTripModal,
-          title: "Plan Delivery Route / Trip",
+          title: "Schedule Trip Order",
           onClose: () => setShowTripModal(false),
           onSubmit: handleCreateTrip,
-          submitLabel: "Save & Plan",
-          submitColor: "#2563eb",
+          submitLabel: "Create Trip Draft",
           body: (
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label style={labelStyle}>Source Location</label>
-                <input type="text" required value={tripForm.source} onChange={e => setTripForm({ ...tripForm, source: e.target.value })} placeholder="e.g. Mumbai Hub" style={inputStyle} />
+                <label style={labelStyle}>Origin Hub</label>
+                <input type="text" required value={tripForm.source} onChange={(e) => setTripForm({ ...tripForm, source: e.target.value })} placeholder="e.g. Mumbai JNPT" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Destination Location</label>
-                <input type="text" required value={tripForm.destination} onChange={e => setTripForm({ ...tripForm, destination: e.target.value })} placeholder="e.g. Pune DC" style={inputStyle} />
+                <label style={labelStyle}>Destination Hub</label>
+                <input type="text" required value={tripForm.destination} onChange={(e) => setTripForm({ ...tripForm, destination: e.target.value })} placeholder="e.g. Pune Chakan" style={inputStyle} />
               </div>
-              <div>
-                <label style={labelStyle}>Select Available Vehicle</label>
-                <select required value={tripForm.vehicleId} onChange={e => setTripForm({ ...tripForm, vehicleId: e.target.value })} style={inputStyle}>
+              <div className="col-span-2">
+                <label style={labelStyle}>Available Vehicle</label>
+                <select required value={tripForm.vehicleId} onChange={(e) => setTripForm({ ...tripForm, vehicleId: e.target.value })} style={inputStyle}>
                   <option value="">-- Choose Vehicle --</option>
-                  {vehicles.filter((v: any) => v.status === "available").map((v: any) => (
-                    <option key={v.id} value={v.id}>{v.name} ({v.registrationNumber}) – Max: {v.maxLoadCapacity}kg</option>
+                  {vehicles.filter((v) => v.status === "available").map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.registrationNumber}) — Max {formatNumber(v.maxLoadCapacity)} kg
+                    </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label style={labelStyle}>Select Available Driver</label>
-                <select required value={tripForm.driverId} onChange={e => setTripForm({ ...tripForm, driverId: e.target.value })} style={inputStyle}>
+              <div className="col-span-2">
+                <label style={labelStyle}>Compliant Driver</label>
+                <select required value={tripForm.driverId} onChange={(e) => setTripForm({ ...tripForm, driverId: e.target.value })} style={inputStyle}>
                   <option value="">-- Choose Driver --</option>
-                  {drivers.filter((d: any) => d.status === "available" && new Date(d.licenseExpiryDate) > new Date()).map((d: any) => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
+                  {drivers.filter((d) => d.status === "available" && new Date(d.licenseExpiryDate) > new Date()).map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.licenseCategory || "Standard"})
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label style={labelStyle}>Cargo Weight (kg)</label>
-                <input type="number" required value={tripForm.cargoWeight} onChange={e => setTripForm({ ...tripForm, cargoWeight: e.target.value })} placeholder="e.g. 1500" style={inputStyle} />
+                <input type="number" required value={tripForm.cargoWeight} onChange={(e) => setTripForm({ ...tripForm, cargoWeight: e.target.value })} placeholder="1500" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Planned Distance (km)</label>
-                <input type="number" required value={tripForm.plannedDistance} onChange={e => setTripForm({ ...tripForm, plannedDistance: e.target.value })} placeholder="e.g. 150" style={inputStyle} />
+                <input type="number" required value={tripForm.plannedDistance} onChange={(e) => setTripForm({ ...tripForm, plannedDistance: e.target.value })} placeholder="150" style={inputStyle} />
+              </div>
+            </div>
+          ),
+        },
+        {
+          show: showCompleteModal,
+          title: `Complete Trip ${selectedTrip?.name || ""}`,
+          onClose: () => {
+            setShowCompleteModal(false);
+            setSelectedTrip(null);
+          },
+          onSubmit: handleCompleteTrip,
+          submitLabel: "Complete & Log Fuel",
+          body: (
+            <div className="space-y-4">
+              {selectedTrip && (
+                <div className="p-3 rounded-lg text-xs" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}>
+                  <div className="font-semibold">{selectedTrip.source} → {selectedTrip.destination}</div>
+                  <div className="mt-0.5" style={{ color: "var(--text-muted)" }}>
+                    {selectedTrip.vehicle?.name} · Driver: {selectedTrip.driver?.name}
+                  </div>
+                </div>
+              )}
+              <div>
+                <label style={labelStyle}>Actual Distance Driven (km)</label>
+                <input type="number" required step="0.1" value={completionForm.actualDistance} onChange={(e) => setCompletionForm({ ...completionForm, actualDistance: e.target.value })} style={inputStyle} />
+              </div>
+              <div>
+                <label style={labelStyle}>Fuel Consumed (Liters)</label>
+                <input type="number" required step="0.1" value={completionForm.fuelConsumed} onChange={(e) => setCompletionForm({ ...completionForm, fuelConsumed: e.target.value })} placeholder="e.g. 42.5" style={inputStyle} />
+              </div>
+            </div>
+          ),
+        },
+        {
+          show: showMaintenanceModal,
+          title: "Log Maintenance Work Order",
+          onClose: () => setShowMaintenanceModal(false),
+          onSubmit: handleCreateMaintenance,
+          submitLabel: "Create Work Order",
+          body: (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2">
+                <label style={labelStyle}>Vehicle</label>
+                <select required value={maintenanceForm.vehicleId} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, vehicleId: e.target.value })} style={inputStyle}>
+                  {vehicles.map((v) => (
+                    <option key={v.id} value={v.id}>{v.name} ({v.registrationNumber})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label style={labelStyle}>Service / Repair Scope</label>
+                <input type="text" required value={maintenanceForm.maintenanceType} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, maintenanceType: e.target.value })} placeholder="e.g. Brake Chamber Replacement" style={inputStyle} />
+              </div>
+              <div>
+                <label style={labelStyle}>Estimated Cost ($)</label>
+                <input type="number" required step="0.01" value={maintenanceForm.cost} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, cost: e.target.value })} placeholder="450.00" style={inputStyle} />
+              </div>
+              <div>
+                <label style={labelStyle}>Service Date</label>
+                <input type="date" required value={maintenanceForm.date} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, date: e.target.value })} style={inputStyle} />
+              </div>
+              <div className="col-span-2">
+                <label style={labelStyle}>Technician Notes</label>
+                <input type="text" value={maintenanceForm.notes} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, notes: e.target.value })} placeholder="Inspection details..." style={inputStyle} />
               </div>
             </div>
           ),
         },
         {
           show: showFuelModal,
-          title: "Log Fuel Purchase / Consumption",
+          title: "Log Fuel Receipt",
           onClose: () => setShowFuelModal(false),
           onSubmit: handleCreateFuelLog,
           submitLabel: "Save Fuel Log",
-          submitColor: "#10b981",
           body: (
             <div className="grid grid-cols-2 gap-4">
               <div className="col-span-2">
-                <label style={labelStyle}>Select Vehicle</label>
-                <select required value={fuelForm.vehicleId} onChange={e => setFuelForm({ ...fuelForm, vehicleId: e.target.value })} style={inputStyle}>
-                  {vehicles.map((v: any) => (
+                <label style={labelStyle}>Vehicle</label>
+                <select required value={fuelForm.vehicleId} onChange={(e) => setFuelForm({ ...fuelForm, vehicleId: e.target.value })} style={inputStyle}>
+                  {vehicles.map((v) => (
                     <option key={v.id} value={v.id}>{v.name} ({v.registrationNumber})</option>
                   ))}
                 </select>
               </div>
               <div className="col-span-2">
-                <label style={labelStyle}>Associated Trip (Optional)</label>
-                <select value={fuelForm.tripId} onChange={e => setFuelForm({ ...fuelForm, tripId: e.target.value })} style={inputStyle}>
-                  <option value="">No Associated Trip (Manual Entry)</option>
-                  {trips.filter((t: any) => t.vehicle?.id === parseInt(fuelForm.vehicleId) && t.state === "completed").map((t: any) => (
-                    <option key={t.id} value={t.id}>{t.reference} ({t.source} → {t.destination})</option>
-                  ))}
+                <label style={labelStyle}>Linked Trip (Optional)</label>
+                <select value={fuelForm.tripId} onChange={(e) => setFuelForm({ ...fuelForm, tripId: e.target.value })} style={inputStyle}>
+                  <option value="">Depot Refill (Unlinked)</option>
+                  {trips
+                    .filter((t) => t.vehicle?.id === parseInt(fuelForm.vehicleId) && t.state === "completed")
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.source} → {t.destination})</option>
+                    ))}
                 </select>
               </div>
               <div>
-                <label style={labelStyle}>Liters (L)</label>
-                <input type="number" required step="0.01" value={fuelForm.liters} onChange={e => setFuelForm({ ...fuelForm, liters: e.target.value })} placeholder="e.g. 45.5" style={inputStyle} />
+                <label style={labelStyle}>Volume (Liters)</label>
+                <input type="number" required step="0.01" value={fuelForm.liters} onChange={(e) => setFuelForm({ ...fuelForm, liters: e.target.value })} placeholder="45.5" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Total Cost ($)</label>
-                <input type="number" required step="0.01" value={fuelForm.cost} onChange={e => setFuelForm({ ...fuelForm, cost: e.target.value })} placeholder="e.g. 68.25" style={inputStyle} />
+                <input type="number" required step="0.01" value={fuelForm.cost} onChange={(e) => setFuelForm({ ...fuelForm, cost: e.target.value })} placeholder="72.80" style={inputStyle} />
               </div>
               <div className="col-span-2">
-                <label style={labelStyle}>Purchase Date</label>
-                <input type="date" required value={fuelForm.date} onChange={e => setFuelForm({ ...fuelForm, date: e.target.value })} style={inputStyle} />
+                <label style={labelStyle}>Receipt Date</label>
+                <input type="date" required value={fuelForm.date} onChange={(e) => setFuelForm({ ...fuelForm, date: e.target.value })} style={inputStyle} />
               </div>
             </div>
-          )
+          ),
         },
         {
           show: showExpenseModal,
-          title: "Log Fleet Expense",
+          title: "Log Operational Expense",
           onClose: () => setShowExpenseModal(false),
           onSubmit: handleCreateExpense,
           submitLabel: "Save Expense",
-          submitColor: "#fbbf24",
           body: (
             <div className="grid grid-cols-2 gap-4">
               <div className="col-span-2">
-                <label style={labelStyle}>Select Vehicle</label>
-                <select required value={expenseForm.vehicleId} onChange={e => setExpenseForm({ ...expenseForm, vehicleId: e.target.value })} style={inputStyle}>
-                  {vehicles.map((v: any) => (
+                <label style={labelStyle}>Vehicle</label>
+                <select required value={expenseForm.vehicleId} onChange={(e) => setExpenseForm({ ...expenseForm, vehicleId: e.target.value })} style={inputStyle}>
+                  {vehicles.map((v) => (
                     <option key={v.id} value={v.id}>{v.name} ({v.registrationNumber})</option>
                   ))}
                 </select>
               </div>
               <div className="col-span-2">
-                <label style={labelStyle}>Expense Type</label>
-                <select required value={expenseForm.expenseType} onChange={e => setExpenseForm({ ...expenseForm, expenseType: e.target.value })} style={inputStyle}>
-                  <option value="toll">Toll</option>
-                  <option value="parking">Parking</option>
-                  <option value="insurance">Insurance</option>
-                  <option value="maintenance">Maintenance</option>
-                  <option value="other">Other</option>
+                <label style={labelStyle}>Expense Category</label>
+                <select required value={expenseForm.expenseType} onChange={(e) => setExpenseForm({ ...expenseForm, expenseType: e.target.value })} style={inputStyle}>
+                  <option value="toll">Highway Toll</option>
+                  <option value="parking">Yard / Parking</option>
+                  <option value="insurance">Transit Insurance</option>
+                  <option value="maintenance">Minor Repair</option>
+                  <option value="other">Permit / Other</option>
                 </select>
               </div>
               <div>
                 <label style={labelStyle}>Amount ($)</label>
-                <input type="number" required step="0.01" value={expenseForm.amount} onChange={e => setExpenseForm({ ...expenseForm, amount: e.target.value })} placeholder="e.g. 15.00" style={inputStyle} />
+                <input type="number" required step="0.01" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} placeholder="35.00" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Date</label>
-                <input type="date" required value={expenseForm.date} onChange={e => setExpenseForm({ ...expenseForm, date: e.target.value })} style={inputStyle} />
+                <input type="date" required value={expenseForm.date} onChange={(e) => setExpenseForm({ ...expenseForm, date: e.target.value })} style={inputStyle} />
               </div>
             </div>
-          )
+          ),
         },
-      ].map(modal =>
+      ].map((modal) =>
         modal.show ? (
           <div
             key={modal.title}
             className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            style={{ background: "var(--overlay-bg)", backdropFilter: "blur(8px)" }}
+            style={{ background: "var(--overlay-bg)" }}
           >
             <div
-              className="w-full max-w-lg rounded-2xl overflow-hidden animate-scale-up"
+              className="w-full max-w-lg rounded-xl overflow-hidden animate-scale-up"
               style={{
                 background: "var(--bg-surface)",
                 border: "1px solid var(--border-default)",
                 boxShadow: "var(--modal-shadow)",
               }}
             >
-              {/* Modal accent line */}
-              <div style={{ height: "2px", background: "linear-gradient(90deg, #1d4ed8, #2563eb, #38bdf8, transparent)" }} />
-              <div className="flex justify-between items-center px-6 py-4" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>{modal.title}</h3>
-                <button onClick={modal.onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", padding: "2px" }}>
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/>
+              <div
+                className="flex justify-between items-center px-6 py-4"
+                style={{ borderBottom: "1px solid var(--border-subtle)" }}
+              >
+                <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                  {modal.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={modal.onClose}
+                  style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
               </div>
               <form onSubmit={modal.onSubmit} className="p-6 space-y-4">
                 {modal.body}
-                <div className="flex justify-end gap-3 pt-4" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                  <button type="button" onClick={modal.onClose}
-                    style={{ padding: "9px 18px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, background: "var(--bg-elevated)", color: "var(--text-secondary)", border: "1px solid var(--border-default)", cursor: "pointer" }}>
+                <div className="flex justify-end gap-2.5 pt-4" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                  <button
+                    type="button"
+                    onClick={modal.onClose}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                    style={{
+                      background: "var(--bg-elevated)",
+                      color: "var(--text-secondary)",
+                      border: "1px solid var(--border-default)",
+                    }}
+                  >
                     Cancel
                   </button>
-                  <button type="submit" className="btn-primary"
-                    style={{ padding: "9px 20px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, background: `linear-gradient(135deg, #1d4ed8, ${modal.submitColor})`, color: "#fff", border: "none", cursor: "pointer", boxShadow: "0 4px 14px rgba(37,99,235,0.35)" }}>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                    style={{
+                      background: "var(--accent)",
+                      color: "#ffffff",
+                      border: "none",
+                    }}
+                  >
                     {modal.submitLabel}
                   </button>
                 </div>
@@ -1967,55 +2847,6 @@ export default function Home() {
           </div>
         ) : null
       )}
-
-      {/* Complete Trip Modal */}
-      {showCompleteModal && selectedTrip && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "var(--overlay-bg)", backdropFilter: "blur(8px)" }}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl overflow-hidden animate-scale-up"
-            style={{ background: "var(--bg-surface)", border: "1px solid var(--border-default)", boxShadow: "var(--modal-shadow)" }}
-          >
-            <div style={{ height: "2px", background: "linear-gradient(90deg, #059669, #10b981, #34d399, transparent)" }} />
-            <div className="flex justify-between items-start px-6 py-4" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-              <div>
-                <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>Complete Trip Assignment</h3>
-                <span className="text-[11px] font-mono mt-0.5 block" style={{ color: "var(--text-muted)" }}>
-                  {selectedTrip.name}: {selectedTrip.source} → {selectedTrip.destination}
-                </span>
-              </div>
-              <button onClick={() => { setShowCompleteModal(false); setSelectedTrip(null); }} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", padding: "2px" }}>
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/>
-                </svg>
-              </button>
-            </div>
-            <form onSubmit={handleCompleteTrip} className="p-6 space-y-4">
-              <div>
-                <label style={labelStyle}>Actual Distance Travelled (km)</label>
-                <input type="number" required value={completionForm.actualDistance} onChange={e => setCompletionForm({ ...completionForm, actualDistance: e.target.value })} placeholder={`Planned: ${selectedTrip.plannedDistance} km`} style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Fuel Consumed (Liters)</label>
-                <input type="number" required value={completionForm.fuelConsumed} onChange={e => setCompletionForm({ ...completionForm, fuelConsumed: e.target.value })} placeholder="e.g. 35" style={inputStyle} />
-              </div>
-              <div className="flex justify-end gap-3 pt-4" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                <button type="button" onClick={() => { setShowCompleteModal(false); setSelectedTrip(null); }}
-                  style={{ padding: "9px 18px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, background: "var(--bg-elevated)", color: "var(--text-secondary)", border: "1px solid var(--border-default)", cursor: "pointer" }}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary"
-                  style={{ padding: "9px 20px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, background: "linear-gradient(135deg, #059669, #10b981)", color: "#fff", border: "none", cursor: "pointer", boxShadow: "0 4px 14px rgba(16,185,129,0.3)" }}>
-                  Submit & Close Trip
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
     </div>
   );
 }

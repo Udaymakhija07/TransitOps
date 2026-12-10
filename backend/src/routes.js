@@ -6,15 +6,10 @@ const router = express.Router();
 // ==================== DASHBOARD & KPIS ====================
 router.get('/dashboard/kpis', async (req, res) => {
   try {
-    // Drivers & Safety Officers don't have full dashboard access in Odoo
-    if (req.user.role === 'driver' || req.user.role === 'dispatcher' || req.user.role === 'safety') {
-      // Just return own stats or restricted stats
-      let tripWhere = {};
-      if (req.user.role === 'driver') {
-        tripWhere = { driver: { name: req.user.name } };
-      }
+    // Drivers see only their own assigned trips & restricted summary
+    if (req.user.role === 'driver') {
       const recentTrips = await prisma.trip.findMany({
-        where: tripWhere,
+        where: { driver: { name: req.user.name } },
         take: 10,
         orderBy: { id: 'desc' },
         include: { vehicle: true, driver: true }
@@ -94,7 +89,8 @@ router.get('/vehicles', async (req, res) => {
     const vehicles = await prisma.vehicle.findMany({
       include: {
         fuelLogs: true,
-        maintenanceLogs: true
+        maintenanceLogs: true,
+        expenses: true
       }
     });
     
@@ -102,13 +98,14 @@ router.get('/vehicles', async (req, res) => {
     const computedVehicles = vehicles.map(v => {
       const fuelCost = v.fuelLogs.reduce((sum, log) => sum + log.cost, 0);
       const maintCost = v.maintenanceLogs.reduce((sum, log) => sum + log.cost, 0);
-      const totalOpCost = fuelCost + maintCost;
+      const otherCost = v.expenses.reduce((sum, exp) => sum + exp.amount, 0);
+      const totalOpCost = fuelCost + maintCost + otherCost;
       const roi = v.acquisitionCost > 0 
         ? ((v.revenue - totalOpCost) / v.acquisitionCost) * 100 
         : 0;
 
-      // Hide financial details from Drivers and Safety Officers
-      const isDriverOrSafety = req.user.role === 'driver' || req.user.role === 'dispatcher' || req.user.role === 'safety';
+      // Hide financial details from Drivers, Dispatchers, and Safety Officers
+      const isNonFinancial = req.user.role === 'driver' || req.user.role === 'dispatcher' || req.user.role === 'safety';
 
       return {
         id: v.id,
@@ -119,12 +116,13 @@ router.get('/vehicles', async (req, res) => {
         odometer: v.odometer,
         status: v.status,
         region: v.region,
-        acquisitionCost: isDriverOrSafety ? 0 : v.acquisitionCost,
-        revenue: isDriverOrSafety ? 0 : v.revenue,
-        total_fuel_cost: isDriverOrSafety ? 0 : fuelCost,
-        total_maintenance_cost: isDriverOrSafety ? 0 : maintCost,
-        total_operational_cost: isDriverOrSafety ? 0 : totalOpCost,
-        roi: isDriverOrSafety ? 0 : roi
+        acquisitionCost: isNonFinancial ? 0 : v.acquisitionCost,
+        revenue: isNonFinancial ? 0 : v.revenue,
+        total_fuel_cost: isNonFinancial ? 0 : fuelCost,
+        total_maintenance_cost: isNonFinancial ? 0 : maintCost,
+        total_other_cost: isNonFinancial ? 0 : otherCost,
+        total_operational_cost: isNonFinancial ? 0 : totalOpCost,
+        roi: isNonFinancial ? 0 : roi
       };
     });
 
@@ -401,7 +399,7 @@ router.post('/trips/:id/dispatch', async (req, res) => {
     }
 
     // If driver, check that this is their own trip
-    if ((req.user.role === 'driver' || req.user.role === 'dispatcher') && trip.driver.name !== req.user.name) {
+    if (req.user.role === 'driver' && trip.driver.name !== req.user.name) {
       return res.status(403).json({ error: 'Access Denied: Drivers can only dispatch their own assigned trips.' });
     }
 
@@ -480,7 +478,7 @@ router.post('/trips/:id/complete', async (req, res) => {
     }
 
     // If driver, check that this is their own trip
-    if ((req.user.role === 'driver' || req.user.role === 'dispatcher') && trip.driver.name !== req.user.name) {
+    if (req.user.role === 'driver' && trip.driver.name !== req.user.name) {
       return res.status(403).json({ error: 'Access Denied: Drivers can only complete their own assigned trips.' });
     }
 
@@ -547,7 +545,7 @@ router.post('/trips/:id/cancel', async (req, res) => {
     }
 
     // If driver, check that this is their own trip
-    if ((req.user.role === 'driver' || req.user.role === 'dispatcher') && trip.driver.name !== req.user.name) {
+    if (req.user.role === 'driver' && trip.driver.name !== req.user.name) {
       return res.status(403).json({ error: 'Access Denied: Drivers can only cancel their own assigned trips.' });
     }
 
@@ -578,7 +576,8 @@ router.post('/trips/:id/cancel', async (req, res) => {
 router.get('/maintenance', async (req, res) => {
   try {
     const logs = await prisma.maintenance.findMany({
-      include: { vehicle: true }
+      include: { vehicle: true },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }]
     });
     res.json(logs);
   } catch (error) {
@@ -682,7 +681,8 @@ router.get('/fuel-logs', async (req, res) => {
     }
 
     const logs = await prisma.fuelLog.findMany({
-      include: { vehicle: true }
+      include: { vehicle: true, trip: true },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }]
     });
     res.json(logs);
   } catch (error) {
@@ -724,7 +724,8 @@ router.get('/expenses', async (req, res) => {
     }
 
     const list = await prisma.expense.findMany({
-      include: { vehicle: true }
+      include: { vehicle: true },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }]
     });
     res.json(list);
   } catch (error) {

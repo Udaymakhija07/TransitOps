@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TransitOps — Smart Transport Operations Platform",
-  description: "Enterprise fleet, driver, trip, maintenance, and expense management platform by TransitOps.",
+  title: "TransitOps — Fleet & Freight Dispatch Control",
+  description:
+    "Commercial fleet operations, dispatch control, driver compliance, maintenance tracking, and cost ledger platform.",
 };
 
 export default function RootLayout({
@@ -14,17 +15,18 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <head>
-        {/*
-          Anti-flash script: executes synchronously before React hydrates,
-          so the correct data-theme is applied on <html> before the first paint.
-          Prevents any light/dark flicker on page load.
-        */}
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+          rel="stylesheet"
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
               (function(){
                 try {
-                  var t = localStorage.getItem('transitops_theme') || 'dark';
+                  var t = localStorage.getItem('transitops_theme') || 'light';
                   document.documentElement.setAttribute('data-theme', t);
                 } catch(e) {}
               })();

@@ -1,91 +1,87 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 @import "tailwindcss";
 
 /* ============================================================
-   TransitOps — Enterprise Design System
-   Dark mode is the default. Light mode overrides with [data-theme="light"]
-   Primary Palette: Deep Navy + Enterprise Blue
+   TransitOps — Industrial Fleet & Dispatch Design System
+   Light Mode: Warm Stone Canvas + Crisp Paper + Signal Burnt Orange
+   Dark Mode: Carbon Obsidian + Steel Hairlines
    ============================================================ */
 
-:root {
-  /* Core Backgrounds */
-  --bg-base:    #070e1b;
-  --bg-surface: #0c1528;
-  --bg-elevated:#111d35;
-  --bg-muted:   #162040;
-
-  /* Borders */
-  --border-subtle:  #1c2d4f;
-  --border-default: #1e3358;
-  --border-strong:  #2a4780;
-
-  /* Enterprise Blue — Primary Accent */
-  --accent:         #2563eb;
-  --accent-hover:   #1d4ed8;
-  --accent-muted:   rgba(37, 99, 235, 0.12);
-  --accent-glow:    rgba(37, 99, 235, 0.25);
-
-  /* Text */
-  --text-primary:   #e8edf5;
-  --text-secondary: #8fa3c4;
-  --text-muted:     #4d6690;
-  --text-accent:    #60a5fa;
-
-  /* Status Colors */
-  --status-success: #10b981;
-  --status-warning: #f59e0b;
-  --status-danger:  #f43f5e;
-  --status-info:    #06b6d4;
-
-  /* Sidebar */
-  --sidebar-width: 256px;
-
-  /* Contextual surfaces */
-  --sidebar-brand-bg:  linear-gradient(135deg, #0f1e40 0%, #0d1a36 100%);
-  --overlay-bg:        rgba(7, 14, 27, 0.85);
-  --card-shadow:       0 4px 24px rgba(0, 0, 0, 0.4);
-  --card-shadow-hover: 0 0 0 1px var(--accent-muted), 0 8px 32px rgba(0,0,0,0.4);
-  --login-card-shadow: 0 24px 64px rgba(0,0,0,0.6), 0 0 0 1px rgba(37,99,235,0.08);
-  --modal-shadow:      0 24px 80px rgba(0,0,0,0.7);
-}
-
-/* ============================================================
-   Light Mode Overrides
-   ============================================================ */
+:root,
 html[data-theme="light"] {
-  /* Backgrounds */
-  --bg-base:    #eef2f8;
-  --bg-surface: #ffffff;
-  --bg-elevated:#f4f7fc;
-  --bg-muted:   #e6ecf5;
+  --bg-base:          #f5f5f3;
+  --bg-surface:       #ffffff;
+  --bg-elevated:      #f0f0ed;
+  --bg-muted:         #e7e7e2;
+  --bg-sidebar:       #121417;
+  --bg-sidebar-hover: #1b1e24;
+  --bg-sidebar-active:#22262e;
 
-  /* Borders */
-  --border-subtle:  #dde5f0;
-  --border-default: #c5d0e2;
-  --border-strong:  #8fa4c4;
+  --border-subtle:    #e4e4df;
+  --border-default:   #d4d4cd;
+  --border-strong:    #a8a89f;
+  --border-sidebar:   #23262d;
 
-  /* Text */
-  --text-primary:   #0c1424;
-  --text-secondary: #2c3e5a;
-  --text-muted:     #56708e;
-  --text-accent:    #1d4ed8;
+  /* Primary Brand — Signal Vermilion / Burnt Orange */
+  --accent:           #c84619;
+  --accent-hover:     #b03b13;
+  --accent-soft:      rgba(200, 70, 25, 0.09);
+  --accent-border:    rgba(200, 70, 25, 0.28);
 
-  /* Accent adjustments */
-  --accent-muted: rgba(37, 99, 235, 0.09);
-  --accent-glow:  rgba(37, 99, 235, 0.16);
+  /* Text Hierarchy */
+  --text-primary:     #141518;
+  --text-secondary:   #454852;
+  --text-muted:       #727684;
+  --text-sidebar:     #a0a6b3;
+  --text-sidebar-hi:  #f7f7f5;
 
-  /* Contextual surfaces */
-  --sidebar-brand-bg:  linear-gradient(135deg, #1a3a8f 0%, #2563eb 100%);
-  --overlay-bg:        rgba(15, 25, 50, 0.55);
-  --card-shadow:       0 1px 4px rgba(12,20,36,0.07), 0 4px 16px rgba(12,20,36,0.05);
-  --card-shadow-hover: 0 0 0 1px var(--accent-muted), 0 6px 24px rgba(12,20,36,0.1);
-  --login-card-shadow: 0 8px 40px rgba(12,20,36,0.12), 0 0 0 1px rgba(37,99,235,0.1);
-  --modal-shadow:      0 8px 48px rgba(12,20,36,0.2);
+  /* Operational Telemetry Colors */
+  --status-success:   #0f766e;
+  --status-info:      #1d4ed8;
+  --status-warning:   #b45309;
+  --status-danger:    #be123c;
+
+  --overlay-bg:       rgba(17, 19, 23, 0.55);
+  --card-shadow:      0 1px 2px rgba(20, 21, 24, 0.04);
+  --card-shadow-hover:0 4px 14px rgba(20, 21, 24, 0.07);
+  --modal-shadow:     0 20px 50px rgba(17, 19, 23, 0.22);
 }
 
-/* ============================================================
-   Global Reset & Base
-   ============================================================ */
+html[data-theme="dark"] {
+  --bg-base:          #0c0d10;
+  --bg-surface:       #14161b;
+  --bg-elevated:      #1b1e25;
+  --bg-muted:         #232730;
+  --bg-sidebar:       #0f1115;
+  --bg-sidebar-hover: #171a21;
+  --bg-sidebar-active:#1f232c;
+
+  --border-subtle:    #222630;
+  --border-default:   #2d323e;
+  --border-strong:    #444b5c;
+  --border-sidebar:   #1e212a;
+
+  --accent:           #ea580c;
+  --accent-hover:     #f97316;
+  --accent-soft:      rgba(234, 88, 12, 0.14);
+  --accent-border:    rgba(234, 88, 12, 0.35);
+
+  --text-primary:     #f1f2f4;
+  --text-secondary:   #b2b8c4;
+  --text-muted:       #767d8c;
+  --text-sidebar:     #8f96a4;
+  --text-sidebar-hi:  #f5f6f8;
+
+  --status-success:   #14b8a6;
+  --status-info:      #60a5fa;
+  --status-warning:   #f59e0b;
+  --status-danger:    #fb7185;
+
+  --overlay-bg:       rgba(5, 6, 8, 0.78);
+  --card-shadow:      0 1px 2px rgba(0, 0, 0, 0.3);
+  --card-shadow-hover:0 6px 20px rgba(0, 0, 0, 0.45);
+  --modal-shadow:     0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -99,165 +95,95 @@ html {
 body {
   background-color: var(--bg-base);
   color: var(--text-primary);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-  transition: background-color 0.35s ease, color 0.25s ease;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* ============================================================
-   Smooth Theme Transition
-   Applied briefly during a theme switch so every element
-   interpolates its colors rather than snapping.
-   ============================================================ */
+.font-mono,
+code,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 html.theme-transition,
 html.theme-transition *,
 html.theme-transition *::before,
 html.theme-transition *::after {
   transition:
-    background-color 0.35s ease,
-    color            0.25s ease,
-    border-color     0.35s ease,
-    box-shadow       0.35s ease,
-    fill             0.35s ease,
-    stroke           0.35s ease !important;
+    background-color 0.25s ease,
+    color            0.2s ease,
+    border-color     0.25s ease,
+    box-shadow       0.25s ease !important;
   transition-delay: 0s !important;
 }
 
-/* Text selection */
 ::selection {
-  background: var(--accent-muted);
-  color: var(--text-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-surface);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: var(--border-default);
   border-radius: 99px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
+  background: var(--border-strong);
 }
 
-/* ============================================================
-   Tailwind Theme Overrides
-   ============================================================ */
 @theme inline {
-  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   --color-background: var(--bg-base);
   --color-foreground: var(--text-primary);
 }
 
-/* ============================================================
-   Micro-animation Keyframes
-   ============================================================ */
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes scaleUp {
-  from { opacity: 0; transform: scale(0.97) translateY(6px); }
+  from { opacity: 0; transform: scale(0.98) translateY(4px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 
-@keyframes slideInLeft {
-  from { opacity: 0; transform: translateX(-12px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
+.animate-fade-in  { animation: fadeIn  0.22s ease both; }
+.animate-scale-up { animation: scaleUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
 
-@keyframes shimmer {
-  0%   { background-position: -200% center; }
-  100% { background-position: 200% center; }
-}
-
-@keyframes pulseGlow {
-  0%, 100% { box-shadow: 0 0 0 0 var(--accent-glow); }
-  50%       { box-shadow: 0 0 0 6px transparent; }
-}
-
-@keyframes meshMove {
-  0%   { transform: translate(0, 0) rotate(0deg); }
-  33%  { transform: translate(30px, -20px) rotate(1deg); }
-  66%  { transform: translate(-20px, 30px) rotate(-1deg); }
-  100% { transform: translate(0, 0) rotate(0deg); }
-}
-
-/* ============================================================
-   Utility Classes
-   ============================================================ */
-.animate-fade-in  { animation: fadeIn  0.3s ease both; }
-.animate-scale-up { animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.animate-slide-in { animation: slideInLeft 0.3s ease both; }
-
-/* Enterprise card with left accent bar */
-.enterprise-card {
-  position: relative;
+/* Precision Ops Surface Card */
+.ops-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  overflow: hidden;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 10px;
+  box-shadow: var(--card-shadow);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.enterprise-card::before {
-  content: '';
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 3px;
-  background: var(--accent);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-.enterprise-card:hover::before {
-  opacity: 1;
-}
-.enterprise-card:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--card-shadow-hover);
+.ops-card:hover {
+  border-color: var(--border-default);
 }
 
-/* Glass morphism surface */
-.glass-surface {
-  background: rgba(12, 21, 40, 0.7);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border-subtle);
-}
-
-/* Enterprise badge */
-.badge {
+/* Plate badge for vehicle registration numbers */
+.plate-chip {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-/* Shimmer loading state */
-.shimmer {
-  background: linear-gradient(90deg,
-    var(--bg-elevated) 25%,
-    var(--bg-muted) 50%,
-    var(--bg-elevated) 75%
-  );
-  background-size: 200% auto;
-  animation: shimmer 1.5s linear infinite;
-}
-
-/* Primary button glow */
-.btn-primary {
-  animation: none;
-  transition: all 0.2s ease;
-}
-.btn-primary:hover {
-  box-shadow: 0 4px 20px var(--accent-glow);
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
 }

@@ -6,6 +6,15 @@ TransitOps is a modern, unified Transport Operations Platform designed to digiti
 
 ---
 
+## 🚀 Live Demo
+
+Access the live, running web dashboard here:  
+👉 **[TransitOps Web Platform](https://transit-ops-ashy.vercel.app/)**  
+
+*No local installation required. Use the **Quick Demo Access** buttons on the login screen to explore different user roles.*
+
+---
+
 ## 🛠️ Tech Stack
 
 ### Full-Stack Web App
@@ -94,11 +103,12 @@ At the login screen (`http://localhost:3000/login`), you can log in as any of th
 | Role | Email | Password |
 |---|---|---|
 | **Fleet Manager** | `manager@transitops.com` | `password123` |
-| **Dispatcher** | `driver@transitops.com` | `password123` |
+| **Dispatcher** | `dispatcher@transitops.com` | `password123` |
 | **Safety Officer** | `safety@transitops.com` | `password123` |
 | **Financial Analyst** | `analyst@transitops.com` | `password123` |
+| **Driver** | `driver@transitops.com` | `password123` |
 
-*(Quick-login buttons are also provided on the UI for seamless role-switching during live demos)*
+*(Instant Role Preview buttons are provided on the login screen for seamless role-switching during live demos)*
 
 ---
 
@@ -108,5 +118,3 @@ At the login screen (`http://localhost:3000/login`), you can log in as any of th
 2. Restart your Odoo server.
 3. Enable **Developer Mode** in Odoo.
 4. Go to **Apps**, click **Update Apps List**, search for `transit_ops`, and click **Activate**.
-
-*******

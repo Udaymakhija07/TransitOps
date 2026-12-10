@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
+const { ensureDatabaseSeeded } = require('./seedData');
 const prisma = new PrismaClient();
 const router = express.Router();
 
@@ -39,6 +40,9 @@ router.post('/register', async (req, res) => {
 // Login User
 router.post('/login', async (req, res) => {
   try {
+    // Guarantee realistic fleet data is populated if DB was reset (e.g. ephemeral hosting)
+    await ensureDatabaseSeeded(prisma);
+
     const { email, password } = req.body;
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
@@ -47,11 +51,11 @@ router.post('/login', async (req, res) => {
     let user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
       const defaultUsers = {
-        'manager@transitops.com': { role: 'manager', name: 'Fleet Manager' },
-        'dispatcher@transitops.com': { role: 'dispatcher', name: 'Dispatcher' },
+        'manager@transitops.com': { role: 'manager', name: 'Vikramaditya Joshi' },
+        'dispatcher@transitops.com': { role: 'dispatcher', name: 'Meera Krishnan' },
         'driver@transitops.com': { role: 'driver', name: 'Amit Singh' },
-        'safety@transitops.com': { role: 'safety', name: 'Safety Officer' },
-        'analyst@transitops.com': { role: 'analyst', name: 'Financial Analyst' }
+        'safety@transitops.com': { role: 'safety', name: 'Arvind Menon' },
+        'analyst@transitops.com': { role: 'analyst', name: 'Siddharth Mehta' }
       };
 
       if (defaultUsers[email] && password === 'password123') {
